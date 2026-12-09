@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"time"
-	"unsafe"
+	"flowlink/internal/wininput"
 )
 
 var remoteMoveFailureSince time.Time // receiver worker only
@@ -38,14 +38,8 @@ func logCursorPositionMismatch(target, observed point, readOK bool, sendCount ui
 
 func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 	if !desktopReady.Load() {return false}
-	var i input
-	*(*mouseInput)(unsafe.Pointer(&i.Data[0]))=mouseInput{
-		X:absoluteMouseAxis(target.X,r.L,r.width()),
-		Y:absoluteMouseAxis(target.Y,r.T,r.height()),
-		Flags:0x0001|0x4000|0x8000, // MOVE | VIRTUALDESK | ABSOLUTE
-	}
 	start:=time.Now()
-	v,_,e:=sendInput.Call(1,ptr(&i),unsafe.Sizeof(i))
+	v,e:=wininput.AbsoluteMove(absoluteMouseAxis(target.X,r.L,r.width()),absoluteMouseAxis(target.Y,r.T,r.height()))
 	if v!=1 {
 		recordCursorFailure("SendInput(move)",e)
 		remoteMoveFailed("SendInput rejected")
