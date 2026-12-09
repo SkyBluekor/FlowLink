@@ -11,6 +11,7 @@ const trayMessage = wmApp + 10
 const idExit = 115
 const idStart = 116
 const idReset = 117
+const idFreeze = 119
 
 var appIcon uintptr
 var bgBrush, cardBrush, editBrush uintptr
@@ -48,6 +49,7 @@ func initModernUI() {
 	titleFont = fontFor(32, 650)
 	smallFont = fontFor(13, 400)
 	label("FlowLink", 81, 17, 340, 42, rgb(15, 31, 49), titleFont)
+	updateButton = btn("업데이트 확인", 420, 25, 140, 34, idUpdate)
 	label("PC 간 연결  /  입력 · 클립보드 공유", 83, 61, 482, 22, rgb(83, 102, 123), smallFont)
 	statusBox = label("연결되지 않음", 30, 103, 530, 25, rgb(15, 86, 101), fontFor(18, 650))
 	detailBox = label("연결을 설정하세요", 30, 132, 530, 42, rgb(77, 95, 115), smallFont)
@@ -226,12 +228,16 @@ func trayMenu() {
 	}
 	defer proc(u, "DestroyMenu").Call(menu)
 	proc(u, "AppendMenuW").Call(menu, 0, 1, w("FlowLink 열기"))
+	proc(u, "AppendMenuW").Call(menu, 0, 3, w("멈춤 진단 기록"))
+	proc(u, "AppendMenuW").Call(menu, 0, 4, w("진단 로그 폴더"))
 	proc(u, "AppendMenuW").Call(menu, 0, 2, w("완전 종료"))
 	proc(u, "SetForegroundWindow").Call(hwnd)
 	cmd, _, _ := proc(u, "TrackPopupMenu").Call(menu, 0x102, uintptr(p.X), uintptr(p.Y), 0, hwnd, 0)
 	if cmd == 1 {
 		showMain()
 	}
+	if cmd == 3 { markFreeze() }
+	if cmd == 4 { openDiagnosticFolder() }
 	if cmd == 2 {
 		proc(u, "DestroyWindow").Call(hwnd)
 	}

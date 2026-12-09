@@ -235,7 +235,9 @@ func batchSender(c net.Conn, r *bufio.Reader, done <-chan struct{}, gen uint64, 
 				continue
 			}
 			stopJob := watchCancel(c, job.cancel)
+			activeFileTransfers.Add(1)
 			e := sendBatch(c, r, job, report)
+			activeFileTransfers.Add(-1)
 			stopJob()
 			if e != nil {
 				report("파일 복사 실패: " + e.Error())
@@ -255,7 +257,9 @@ func batchReceiver(c net.Conn, r *bufio.Reader, done <-chan struct{}, gen uint64
 		if e != nil || p.T != "batch" || !validCopyID(p.S) {
 			return
 		}
+		activeFileTransfers.Add(1)
 		paths, e := receiveBatch(c, r, base, p.S, report)
+		activeFileTransfers.Add(-1)
 		res := copyResult{id: p.S, paths: paths, gen: gen}
 		if e != nil {
 			res.err = e.Error()

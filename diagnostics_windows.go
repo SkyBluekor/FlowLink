@@ -14,6 +14,7 @@ func diagnostic(s string) {
 	select {
 	case diagnosticEvents <- s:
 	default:
+		diagDropped.Add(1)
 	}
 }
 func diagnosticWriter() {
@@ -27,7 +28,7 @@ func diagnosticWriter() {
 	}
 	path := filepath.Join(dir, "diagnostics.log")
 	for s := range diagnosticEvents {
-		if st, e := os.Stat(path); e == nil && st.Size() > 256*1024 {
+		if st, e := os.Stat(path); e == nil && st.Size() > 4*1024*1024 {
 			_ = os.Remove(path + ".1")
 			_ = os.Rename(path, path+".1")
 		}

@@ -5,7 +5,7 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.2.1 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
+> Development preview 0.2.2 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
 
 ## Features / 주요 기능
 
@@ -25,6 +25,10 @@
 
 Use a trusted private LAN only. Allow TCP/UDP 47642 on the private network as needed. Never expose the listener to the internet. See [the Korean user guide](README.txt) for detailed instructions and limitations.
 
+## Updates / 업데이트
+
+Existing ZIP installations: close FlowLink via the tray Full Exit command, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Upgrade-Installed.ps1` from this repository once (published release or Go 1.23+ for local build). This builds and replaces only the installed executable, leaving shortcuts, DPAPI pairing and settings intact. For future releases click **업데이트 확인** in the installed app. The updater downloads only the official repository release EXE, verifies GitHub's SHA-256 asset digest, prompts before replacing, and attempts rollback if startup is not confirmed. Both PCs must be updated separately; synchronized updates are not yet implemented. Preview code and Windows runtime behavior require testing.
+
 ## Build / 개발
 
 Go 1.23 or later; no third-party Go dependencies. On Windows x64:
@@ -35,10 +39,14 @@ Go 1.23 or later; no third-party Go dependencies. On Windows x64:
 
 Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Windows resource object after changing the artwork, install Python Pillow and clang, then run `python make_icon.py`, `clang --target=x86_64-w64-windows-gnu -x assembler -c icon.s.tmp -o icon_windows_amd64.syso`, and `python fix_icon_coff.py`. The committed `.syso` is used by normal builds.
 
+## Freeze diagnostics / 멈춤 진단
+
+Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA%\FlowLink\diagnostics.log` and `diagnostics.log.1` (approximately 4 MiB each). A background watchdog samples every second and records periodic snapshots every five seconds, and faster during detected stalls. The tray menu includes **멈춤 진단 기록** and **진단 로그 폴더**. Provide both PCs' logs after a freeze. Snapshots contain aggregate input counters, queue depth, control state, RTT, UI/clipboard/transport/receiver work duration, cursor failures, active file transfer count, CPU load and available RAM; they do not record keystroke values, coordinates, clipboard contents, file names or pairing codes. Movement coalescing means queued/sent/processed counts are not directly comparable packet-for-packet. A full process or OS hang may prevent recording until recovery. GPU utilization is not sampled.
+
 ## Current limitations / 알려진 제한
 
 - One physical input source; text and file clipboard sharing is bidirectional.
-- Image/rich-text clipboard, drag-and-drop, transfer resume and in-app updater are not yet implemented.
+- Image/rich-text clipboard, drag-and-drop, and transfer resume are not yet implemented.
 - File limit: 32 GiB each, 64 GiB per batch, 10,000 entries; rate cap 8 MiB/s.
 - Unsigned preview; comparative performance and Windows runtime stability require real-device verification.
 - This repository does not include personal pairing credentials or local runtime settings.
