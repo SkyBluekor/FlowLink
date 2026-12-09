@@ -26,7 +26,7 @@ func TestRejectMalformedFrames(t *testing.T){
 		if len(bad)==RequestSize{bad[31]=1}
 		if _,e:=DecodeRequest(bad);e==nil{t.Fatal("accepted malformed frame")}
 	}
-	bad:=append([]byte(nil),b...);bad[16]=0xff;bad[17]=0xff;bad[18]=0;bad[19]=0
+	bad:=append([]byte(nil),b...);bad[16]=0;bad[17]=0;bad[18]=1;bad[19]=0
 	if _,e:=DecodeRequest(bad);e==nil{t.Fatal("accepted out of range coordinates")}
 	resp:=Response{Status:StatusAccepted,X:100,Y:200,Sequence:9}
 	got,e:=DecodeResponse(resp.Encode());if e!=nil||got!=resp{t.Fatalf("%+v %v",got,e)}
