@@ -30,8 +30,7 @@ func (s Snapshot) String() string {
 	case StartPending: return "starting"
 	case StopPending: return "stopping"
 	case Running:
-		if s.HostRunning(){return "running"}
-		return "unavailable"
+		return "running"
 	case ContinuePending: return "resuming"
 	case PausePending: return "pausing"
 	case Paused: return "paused"
