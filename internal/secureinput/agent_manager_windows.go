@@ -157,7 +157,7 @@ func (a *Agent) Inject(r Request)(Response,error){
 	a.mu.Lock();defer a.mu.Unlock()
 	if a.closed||a.file==nil{return Response{},errors.New("agent unavailable")}
 	b,e:=r.Encode();if e!=nil{return Response{},e}
-	if _,e=a.file.Write(b);e!=nil{return Response{},e}
+	if e=writeFull(a.file,b);e!=nil{return Response{},e}
 	out:=make([]byte,ResponseSize)
 	if _,e=io.ReadFull(a.file,out);e!=nil{return Response{},e}
 	return DecodeResponse(out)
@@ -218,6 +218,6 @@ func (m *Manager) Restart(session uint32)error{
 func (m *Manager) Ready()(bool,int){
 	m.mu.RLock();defer m.mu.RUnlock()
 	n:=0
-	for _,a:=range m.agents{if a!=nil&&!a.closed{n++}}
+	for _,a:=range m.agents{if a!=nil{n++}}
 	return n==2,n
 }
