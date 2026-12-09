@@ -78,7 +78,7 @@ func initModernUI() {
 	label("추가 보호 앱 (.exe, 쉼표 구분)", 30, 498, 530, 22, rgb(82, 99, 118), smallFont)
 	gameBox = add("EDIT", "", 0x00810080, 30, 522, 530, 29, 0)
 	label("03    자동화 및 공유", 30, 574, 530, 25, rgb(26, 48, 70), fontFor(17, 650))
-	clipBox = add("BUTTON", "클립보드 공유 · 텍스트 / 파일 / 폴더", 0x00010003, 30, 606, 530, 25, idClip)
+	clipBox = add("BUTTON", "클립보드 공유 · 텍스트 / 이미지 / 파일 / 폴더", 0x00010003, 30, 606, 530, 25, idClip)
 	send.Call(clipBox, 0xf1, 1, 0)
 	enabledClip.Store(true)
 	startBox = add("BUTTON", "Windows 로그인 시 자동 실행 및 연결", 0x00010003, 30, 636, 530, 25, idStart)

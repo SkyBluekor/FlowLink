@@ -13,7 +13,8 @@ import (
 )
 
 var fileJobs = make(chan copyJob, 1)
-var fileResults = make(chan copyResult, 8)
+var fileResults = make(chan copyResult, 2)
+var expectedImage bool
 var fileLinkDone <-chan struct{}
 var copyCancel chan struct{}
 var expectedCopy string
@@ -70,6 +71,7 @@ func clipboardReset() {
 	}
 	cancelLocalCopy()
 	expectedCopy = ""
+	expectedImage = false
 	pendingText = nil
 	pendingClear = false
 	pasteWindow = 0
@@ -191,6 +193,7 @@ func acceptClipboard(p packet) {
 	pasteWindow = 0
 	pasteReady = false
 	expectedCopy = ""
+	expectedImage = false
 	pendingText = nil
 	pendingClear = false
 	if p.T == "clip" {
@@ -198,10 +201,11 @@ func acceptClipboard(p packet) {
 		pendingText = &s
 	} else {
 		expectedCopy = p.S
+		expectedImage = p.T=="clipimage"
 		expectedTicket = p.ticket
 		expectedSince = time.Now()
 		pendingClear = true
-		fileSay("다른 PC 파일 준비 중 · Ctrl+V는 준비 후 자동 실행")
+		if expectedImage {fileSay("다른 PC 이미지 수신 중")} else {fileSay("다른 PC 파일 준비 중 · Ctrl+V는 준비 후 자동 실행")}
 	}
 	clipboardPoll()
 }
@@ -219,6 +223,8 @@ func clipboardPoll() {
 		}
 		var text string
 		var textOK bool
+		var image []byte
+		var isImage bool
 		if !isFile {
 			text, textOK = readClipboard()
 			if !textOK {
@@ -226,11 +232,17 @@ func clipboardPoll() {
 					return
 				}
 			}
+			if !textOK {
+				var imageOK bool
+				image,isImage,imageOK=readClipboardImage()
+				if !imageOK{return}
+			}
 		}
 		lastClipSeq = seq
 		resolveRemotePaste(expectedTicket)
 		expectedTicket, readyTicket = 0, 0
 		expectedCopy = ""
+		expectedImage = false
 		pendingText = nil
 		pendingClear = false
 		pasteWindow = 0
@@ -247,8 +259,29 @@ func clipboardPoll() {
 			}
 			copyCancel = make(chan struct{})
 			if queue(packet{T: "clipfiles", S: id}) {
-				fileJobs <- copyJob{id: id, paths: paths, gen: generation.Load(), cancel: copyCancel}
-				fileSay("파일 복사 준비 중 · 자동 전송")
+				select {
+				case fileJobs <- copyJob{id: id, paths: paths, gen: generation.Load(), cancel: copyCancel}:
+					fileSay("파일 복사 준비 중 · 자동 전송")
+				default:
+					cancelLocalCopy()
+					fileSay("파일 전송 대기열 사용 중 · 다시 복사하세요")
+				}
+			}
+		}
+		if isImage {
+			if len(image)==0 {fileSay("지원하지 않는 이미지 형식 또는 크기");return}
+			if peerClipboardFeatures.Load()&featureImageClipboard==0 {fileSay("양쪽 PC를 0.2.4 이상으로 업데이트하세요");return}
+			id:=newCopyID()
+			if id==""{return}
+			copyCancel=make(chan struct{})
+			if queue(packet{T:"clipimage",S:id}) {
+				select {
+				case fileJobs<-copyJob{id:id,image:image,gen:generation.Load(),cancel:copyCancel}:
+					fileSay("이미지 자동 전송 중")
+				default:
+					cancelLocalCopy()
+					fileSay("이미지 전송 대기열 사용 중 · 다시 복사하세요")
+				}
 			}
 		}
 		if textOK && !strings.HasPrefix(text, "FL1|") {
@@ -274,6 +307,9 @@ func clipboardPoll() {
 				if len(readyCopies) >= 16 {
 					clear(readyCopies)
 				}
+				if len(res.image)>0 {
+					for id,old:=range readyCopies {if len(old.image)>0 {delete(readyCopies,id)}}
+				}
 				readyCopies[res.id] = res
 			}
 		default:
@@ -283,29 +319,32 @@ func clipboardPoll() {
 drained:
 	if expectedCopy != "" && !pendingClear {
 		if res, ok := readyCopies[expectedCopy]; ok {
-			if res.err != "" {
-				fileSay("파일 복사 실패: " + res.err)
+			if res.err!="" || (expectedImage!=(len(res.image)>0)) {
+				fileSay("클립보드 수신 실패 또는 형식 불일치")
 				resolveRemotePaste(expectedTicket)
 				expectedTicket, readyTicket = 0, 0
 				pasteWindow = 0
 				delete(readyCopies, expectedCopy)
 				expectedCopy = ""
-			} else if writeDrop(res.paths) {
-				fileSay("파일 복사 준비 완료 · 탐색기에서 Ctrl+V")
+		expectedImage = false
+			} else if (expectedImage&&writeClipboardImage(res.image)) || (!expectedImage&&writeDrop(res.paths)) {
+				if expectedImage {fileSay("이미지 복사 완료 · Ctrl+V")} else {fileSay("파일 복사 준비 완료 · 탐색기에서 Ctrl+V")}
 				readyTicket = expectedTicket
 				resolveRemotePaste(expectedTicket)
 				expectedTicket = 0
 				lastClipSeq, _, _ = clipSeq.Call()
 				delete(readyCopies, expectedCopy)
 				expectedCopy = ""
+		expectedImage = false
 				pasteReady = pasteWindow != 0
 			}
 		}
-		if expectedCopy != "" && time.Since(expectedSince) > 3*time.Hour {
+		if expectedCopy != "" && (time.Since(expectedSince) > 3*time.Hour || (expectedImage&&time.Since(expectedSince)>45*time.Second)) {
 			fileSay("파일 준비 시간 초과 · 다시 복사하세요")
 			resolveRemotePaste(expectedTicket)
 			expectedTicket, readyTicket = 0, 0
 			expectedCopy = ""
+		expectedImage = false
 			pasteWindow = 0
 		}
 	}

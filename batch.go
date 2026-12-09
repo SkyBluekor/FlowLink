@@ -19,12 +19,14 @@ const maxBatchBytes int64 = 64 << 30
 type copyJob struct {
 	id     string
 	paths  []string
+	image []byte
 	gen    uint64
 	cancel <-chan struct{}
 }
 type copyResult struct {
 	id    string
 	paths []string
+	image []byte
 	err   string
 	gen   uint64
 }
@@ -236,14 +238,15 @@ func batchSender(c net.Conn, r *bufio.Reader, done <-chan struct{}, gen uint64, 
 			}
 			stopJob := watchCancel(c, job.cancel)
 			activeFileTransfers.Add(1)
-			e := sendBatch(c, r, job, report)
+			var e error
+			if len(job.image)>0 {e=sendImageBatch(c,r,job)} else {e=sendBatch(c,r,job,report)}
 			activeFileTransfers.Add(-1)
 			stopJob()
 			if e != nil {
 				report("파일 복사 실패: " + e.Error())
 				return
 			}
-			report("파일 전송 완료")
+			if len(job.image)>0 {report("이미지 전송 완료")} else {report("파일 전송 완료")}
 		}
 	}
 }
@@ -254,13 +257,13 @@ func batchReceiver(c net.Conn, r *bufio.Reader, done <-chan struct{}, gen uint64
 	for {
 		c.SetDeadline(time.Time{})
 		p, e := readPacket(r)
-		if e != nil || p.T != "batch" || !validCopyID(p.S) {
+		if e != nil || (p.T != "batch" && p.T != "imagebatch") || !validCopyID(p.S) {
 			return
 		}
 		activeFileTransfers.Add(1)
-		paths, e := receiveBatch(c, r, base, p.S, report)
+		res:=copyResult{id:p.S,gen:gen}
+		if p.T=="imagebatch" {res.image,e=receiveImageBatch(c,r,p.N)} else {res.paths,e=receiveBatch(c,r,base,p.S,report)}
 		activeFileTransfers.Add(-1)
-		res := copyResult{id: p.S, paths: paths, gen: gen}
 		if e != nil {
 			res.err = e.Error()
 		}
