@@ -85,7 +85,9 @@ func screen() rect {
 	return rect{int32(a), int32(b), int32(a) + int32(c), int32(b) + int32(d)}
 }
 func cursor() point         { var p point; getCursor.Call(ptr(&p)); return p }
-func moveCursor(x, y int32) { setCursor.Call(uintptr(x), uintptr(y)) }
+func moveCursor(x, y int32) {
+	if ok,_,_:=setCursor.Call(uintptr(x),uintptr(y));ok==0 {diagCursorFailures.Add(1)}
+}
 
 const (
 	wmDestroy   = 2
@@ -1229,7 +1231,8 @@ var appName string
 var clipPending *string
 
 func uiTick() {
-	defer diagMark(&diagUI)()
+	defer func(){diagLastUI.Store(time.Now().UnixNano());diagUI.Store(0);signalUpdateHealth()}()
+	diagUI.Store(time.Now().UnixNano())
 	tickCount++
 	if role.Load() == 1 && connected.Load() {
 		pos := cursor()
@@ -1572,7 +1575,7 @@ func main() {
 	}
 	restoreConnection()
 	proc(u, "UpdateWindow").Call(hwnd)
-	signalUpdateHealth()
+	diagLastUI.Store(time.Now().UnixNano())
 	var m msg
 	for {
 		r, _, _ := proc(u, "GetMessageW").Call(ptr(&m), 0, 0, 0)
