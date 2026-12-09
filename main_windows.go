@@ -786,7 +786,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 	if typ == wmMouseMove {
 		old := lastMouse
 		lastMouse = m.Pt
-		if connected.Load() && !peerDesktopPaused.Load() && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
+		if connected.Load() && desktopHandoffAllowed(desktopReady.Load(),peerDesktopPaused.Load()) && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
 			r := screen()
 			right := side.Load() == 0
 			edge := (right && m.Pt.X >= r.R-1 && m.Pt.X >= old.X) || (!right && m.Pt.X <= r.L && m.Pt.X <= old.X)
