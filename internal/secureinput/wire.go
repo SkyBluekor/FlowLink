@@ -9,7 +9,7 @@ const (
 	Magic uint32 = 0x314c4646 // "FFL1"
 	Version uint16 = 1
 	HelloSize = 48
-	RequestSize = 32
+	RequestSize = 40
 	ResponseSize = 32
 	KindHello uint16 = 0
 	KindMove uint16 = 1
