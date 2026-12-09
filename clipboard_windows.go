@@ -413,7 +413,7 @@ func remotePasteKey(p packet) bool {
 // Runs only on the GUI thread. A delayed paste is tied to its original
 // file offer and foreground window, never to a subsequently copied file.
 func requestRemotePasteUI(h uintptr, ticket uint64) {
-	if !desktopReady.Load() || !connected.Load() || !enabledClip.Load() || role.Load() != 2 || ticket == 0 {
+	if !desktopReady.Load() || uiDesktopGeneration!=desktopGeneration.Load() || !connected.Load() || !enabledClip.Load() || role.Load() != 2 || ticket == 0 {
 		return
 	}
 	current, _, _ := foreground.Call()
