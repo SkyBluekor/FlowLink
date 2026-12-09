@@ -43,7 +43,7 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 	axisY:=absoluteMouseAxis(target.Y,r.T,r.height())
 	var v uintptr
 	var e error
-	if privilegedDesktopReady.Load()||secureinput.ForegroundElevated(){
+	if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){
 		if c:=currentSecureClient();c!=nil{
 			res,err:=c.Inject(secureinput.Request{Kind:secureinput.KindMove,X:axisX,Y:axisY})
 			e=err
@@ -70,7 +70,7 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 	var pos point
 	var ok bool
 	for {
-		if privilegedDesktopReady.Load()||secureinput.ForegroundElevated(){if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}}}
+		if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}}}
 		pos,ok=readCursorPosition()
 		if ok&&cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {break}
 		if !time.Now().Before(deadline) {break}
