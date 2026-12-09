@@ -5,12 +5,12 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.2.3 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
+> Development preview 0.2.4 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
 
 ## Features / 주요 기능
 
 - Screen-edge mouse and keyboard sharing from one primary PC to another.
-- Bidirectional text and file/folder clipboard sharing (Ctrl+C / Ctrl+V).
+- Bidirectional text, bitmap image and file/folder clipboard sharing (Ctrl+C / Ctrl+V).
 - Game-aware boundary protection, configurable exceptions and emergency return (Ctrl+Alt+F12).
 - TLS 1.3, pinned certificate fingerprint, per-device pairing and DPAPI-protected local settings.
 - Tray mode, startup on login, saved pairing and reconnection.
@@ -43,18 +43,24 @@ Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Wi
 
 Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA%\FlowLink\diagnostics.log` and `diagnostics.log.1` (approximately 4 MiB each). A background watchdog samples every second and records periodic snapshots every five seconds, and faster during detected stalls. The tray menu includes **멈춤 진단 기록** and **진단 로그 폴더**. Provide both PCs' logs after a freeze. Snapshots contain aggregate input counters, queue depth, control state, RTT, UI/clipboard/transport/receiver work duration, cursor failures, active file transfer count, CPU load and available RAM; they do not record keystroke values, coordinates, clipboard contents, file names or pairing codes. Movement coalescing means queued/sent/processed counts are not directly comparable packet-for-packet. A full process or OS hang may prevent recording until recovery. GPU utilization is not sampled.
 
+## 0.2.4 changes
+
+- Native bitmap clipboard sharing using the independent authenticated bulk channel, size and format validation, and SHA-256 verification. No temporary image file.
+- Adaptive file and image transfer pacing based on input RTT; 2–32 MiB/s, starting at 8 MiB/s. Actual throughput depends on network and disk; simultaneous input latency needs real-device testing.
+- Background version availability check, manual refresh bypasses HTTP cache, clear update button state, peer version display. Local confirmation remains required; no remote installation or elevation.
+
 ## 0.2.3 changes
 
 - Receiver motion uses standard absolute virtual-desktop SendInput events and checks actual cursor position before evaluating boundary return. Sustained cursor failures request a safe return instead of accumulating fictitious coordinates. Windows privilege restrictions remain in force.
 - Smart mode no longer classifies every ClipCursor rectangle or framed maximized window as a game. Known and custom game processes and unrecognized borderless fullscreen windows remain protected; add unknown windowed games to the custom list.
 - Native-size embedded window and notification-area icons; Explorer item refresh on update. Old pinned shortcuts may need to be unpinned and re-pinned if Explorer retains a stale icon.
-- Screenshot overlay and elevated-window behavior still require Windows two-PC validation; image clipboard is not implemented in this version.
+- Screenshot overlay and elevated-window behavior still require Windows two-PC validation; image clipboard was not implemented in 0.2.3.
 
 ## Current limitations / 알려진 제한
 
 - One physical input source; text and file clipboard sharing is bidirectional.
-- Image/rich-text clipboard, drag-and-drop, and transfer resume are not yet implemented.
-- File limit: 32 GiB each, 64 GiB per batch, 10,000 entries; rate cap 8 MiB/s.
+- Bitmap clipboard supports bounded uncompressed 24/32-bit DIB images (up to 32 MiB); rich text, unsupported image formats, drag-and-drop and transfer resume remain unimplemented. Both peers need 0.2.4+ for image transfer.
+- File limit: 32 GiB each, 64 GiB per batch, 10,000 entries; adaptive send pacing 2–32 MiB/s (starts at 8 MiB/s).
 - Unsigned preview; comparative performance and Windows runtime stability require real-device verification.
 - This repository does not include personal pairing credentials or local runtime settings.
 
