@@ -214,3 +214,10 @@ func (m *Manager) Restart(session uint32)error{
 	m.mu.Lock();m.session=session;m.mu.Unlock()
 	return m.Start()
 }
+
+func (m *Manager) Ready()(bool,int){
+	m.mu.RLock();defer m.mu.RUnlock()
+	n:=0
+	for _,a:=range m.agents{if a!=nil&&!a.closed{n++}}
+	return n==2,n
+}
