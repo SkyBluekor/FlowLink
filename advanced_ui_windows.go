@@ -80,23 +80,25 @@ func showAdvancedSettings(){
 	}
 	advancedHwnd,_,_=create.Call(0,cls,w("고급 입력 제어"),0x00CA0000,0x80000000,0x80000000,uintptr(scaled(440)),uintptr(scaled(350)),0,0,hinst,0)
 	if advancedHwnd==0{return}
-	label("보안 화면 입력 공유",24,20,360,30,rgb(15,31,49),fontFor(22,650))
-	label("기능별로 따로 승인합니다. 승인하지 않은 화면에는 입력을 보내지 않습니다.",24,57,390,38,rgb(83,102,123),smallFont)
+	title:=advControl("STATIC","보안 화면 입력 공유",0,24,20,360,30,0)
+	send.Call(title,0x30,titleFont,1)
+	labelColors[title]=rgb(15,31,49)
+	description:=advControl("STATIC","기능별로 따로 승인합니다. 승인하지 않은 화면에는 입력을 보내지 않습니다.",0,24,57,390,38,0)
+	send.Call(description,0x30,smallFont,1)
+	labelColors[description]=rgb(83,102,123)
 	advancedStatus=advControl("STATIC","서비스 확인 중…",0,24,105,390,34,0)
 	advancedElevatedBox=advControl("BUTTON","관리자 권한으로 실행된 프로그램",0x00010003,28,151,380,27,advElevated)
 	advancedUACBox=advControl("BUTTON","UAC 보안 데스크톱",0x00010003,28,190,380,27,advUAC)
 	advancedLockBox=advControl("BUTTON","Windows 잠금 및 로그인 화면",0x00010003,28,229,380,27,advLock)
-	advancedInstallButton=advControl("BUTTON","서비스 설치 안내",0x0001000B,24,286,220,34,advInstall)
-	advControl("BUTTON","닫기",0x0001000B,302,286,112,34,advClose)
+	advancedInstallButton=advControl("BUTTON","서비스 설치 안내",0x00010000,24,286,220,34,advInstall)
+	advControl("BUTTON","닫기",0x00010000,302,286,112,34,advClose)
 	proc(u,"ShowWindow").Call(advancedHwnd,5)
 	proc(u,"UpdateWindow").Call(advancedHwnd)
 	refreshAdvancedSettings()
 }
 func applyAdvancedConsent(scope string,control uintptr){
-	old:=send.Call
-	_ = old
 	checked,_,_:=send.Call(control,0xF0,0,0)
-	value:="off";if checked==0{value="on"}
+	value:="off";if checked==1{value="on"}
 	advancedStatusText("Windows 관리자 승인 대기 중…")
 	for _,h:=range []uintptr{advancedElevatedBox,advancedUACBox,advancedLockBox,advancedInstallButton}{proc(u,"EnableWindow").Call(h,0)}
 	exe,e:=os.Executable()
@@ -122,12 +124,24 @@ func applyAdvancedConsent(scope string,control uintptr){
 func openServiceInstallGuide(){
 	_,_,_ = shellExecute.Call(0,uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr("open"))),uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr("https://github.com/SkyBluekor/FlowLink/releases/latest"))),0,0,1)
 }
+func advancedEraseBackground(dc,h uintptr){
+	var r rect
+	proc(u,"GetClientRect").Call(h,ptr(&r))
+	proc(u,"FillRect").Call(dc,ptr(&r),bgBrush)
+	card:=rect{int32(scaled(14)),int32(scaled(92)),int32(scaled(426)),int32(scaled(272))}
+	proc(u,"FillRect").Call(dc,ptr(&card),cardBrush)
+}
+func advancedControlColor(dc,h uintptr)uintptr{
+	c:=labelColors[h];if c==0{c=rgb(42,59,77)}
+	proc(g,"SetTextColor").Call(dc,c);proc(g,"SetBkMode").Call(dc,1)
+	return cardBrush
+}
 func advancedWndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
 	switch m{
 	case 0x14:
-		if bgBrush!=0{eraseBackground(wp,h);return 1}
+		advancedEraseBackground(wp,h);return 1
 	case 0x138,0x135:
-		if bgBrush!=0{return controlColor(wp,lp)}
+		return advancedControlColor(wp,lp)
 	case wmCommand:
 		switch int(wp&0xffff){
 		case advElevated:applyAdvancedConsent("elevated",advancedElevatedBox);return 0
