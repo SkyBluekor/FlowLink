@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"flowlink/internal/servicestatus"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -66,8 +67,18 @@ func diagnosticWatchdog() {
 	var count int
 	var wasActive,wasRemote,wasConnected bool
 	var lastCursorFailures,lastRecoveries uint64
+	lastServiceStatus:=""
 	for range t.C {
 		count++
+		if count==1 || count%10==0 {
+			s,e:=servicestatus.Query()
+			label:=s.String()
+			if e!=nil {label="query_failed"}
+			if label!=lastServiceStatus {
+				diagnostic("preview service status="+label+" privileged_input=unsupported")
+				lastServiceStatus=label
+			}
+		}
 		cpu,mem:=systemLoad(&prev)
 		a,r,c:=active.Load(),remoteOn.Load(),connected.Load()
 		reason:=""
