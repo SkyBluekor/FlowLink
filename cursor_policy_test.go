@@ -21,16 +21,15 @@ func TestPhysicalReturnEdge(t *testing.T) {
 }
 
 func TestCursorPositionMatches(t *testing.T) {
-	target:=point{100,200}
-	for _,tc:=range []struct{actual point; tolerance int32; want bool}{
-		{point{100,200},0,true},
-		{point{101,199},1,true},
-		{point{102,200},1,false},
-		{point{100,202},1,false},
-		{point{99,201},1,true},
+	for _,tc:=range []struct{x,y,tx,ty,tolerance int32; want bool}{
+		{100,200,100,200,0,true},
+		{101,199,100,200,1,true},
+		{102,200,100,200,1,false},
+		{100,202,100,200,1,false},
+		{99,201,100,200,1,true},
 	} {
-		if got:=cursorPositionMatches(tc.actual,target,tc.tolerance);got!=tc.want {
-			t.Fatalf("actual=%v tolerance=%d got=%t want=%t",tc.actual,tc.tolerance,got,tc.want)
+		if got:=cursorPositionMatches(tc.x,tc.y,tc.tx,tc.ty,tc.tolerance);got!=tc.want {
+			t.Fatalf("actual=(%d,%d) tolerance=%d got=%t want=%t",tc.x,tc.y,tc.tolerance,got,tc.want)
 		}
 	}
 }
