@@ -1016,7 +1016,7 @@ func handleRemote(p packet) {
 		}
 		y := r.T + p.Y*(r.height()-1)/10000
 		remoteOn.Store(true)
-		if remoteMoveTo(point{x,y},r) {
+		if remoteMoveTo(point{x,y},r,cursorEnterConfirmTimeout) {
 			diagnostic("receiver entered")
 		} else {
 			diagnostic("receiver enter cursor placement pending")
@@ -1037,7 +1037,7 @@ func handleRemote(p packet) {
 		pos.X, pos.Y = clamp(pos.X, r.L, r.R-1), clamp(pos.Y, r.T, r.B-1)
 		nx, ny := pos.X+p.X, pos.Y+p.Y
 		target:=point{clamp(nx,r.L,r.R-1),clamp(ny,r.T,r.B-1)}
-		if !remoteMoveTo(target,r) {return}
+		if !remoteMoveTo(target,r,cursorMoveConfirmTimeout) {return}
 		eligible := len(remoteHeldButtons) == 0 && len(remoteHeldKeys) == 0 && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load())
 		// Return only when the physical cursor actually reached the joining edge.
 		atEdge:=physicalReturnEdge(remoteSide,remoteLast.X,r.L,r.R)
