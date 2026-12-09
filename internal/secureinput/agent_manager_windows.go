@@ -20,7 +20,6 @@ import (
 var agentAdv=syscall.NewLazyDLL("advapi32.dll")
 var createNamedPipe= syscall.NewLazyDLL("kernel32.dll").NewProc("CreateNamedPipeW")
 var connectNamedPipe=syscall.NewLazyDLL("kernel32.dll").NewProc("ConnectNamedPipe")
-var disconnectNamedPipe=syscall.NewLazyDLL("kernel32.dll").NewProc("DisconnectNamedPipe")
 var cancelIO=syscall.NewLazyDLL("kernel32.dll").NewProc("CancelIoEx")
 var toolhelp=syscall.NewLazyDLL("kernel32.dll")
 var snapshotProc=toolhelp.NewProc("CreateToolhelp32Snapshot")
@@ -40,7 +39,7 @@ const (
 	pipeWait=0
 	pipeRejectRemote=0x00000008
 	tokenQuery=0x0008
-	tokenDuplicate=0x0002
+	tokenDuplicateAccess=0x0002
 	tokenAssignPrimary=0x0001
 	tokenAdjustSession=0x0100
 	tokenAdjustDefault=0x0080
@@ -111,7 +110,7 @@ func findWinlogon(session uint32)(uintptr,error){
 func launchAgent(exe,desktop,pipe string,session uint32)(uintptr,error){
 	winlogon,e:=findWinlogon(session);if e!=nil{return 0,e};defer syscall.CloseHandle(syscall.Handle(winlogon))
 	var token uintptr
-	access:=uintptr(tokenQuery|tokenDuplicate|tokenAssignPrimary|tokenAdjustSession|tokenAdjustDefault)
+	access:=uintptr(tokenQuery|tokenDuplicateAccess|tokenAssignPrimary|tokenAdjustSession|tokenAdjustDefault)
 	ok,_,e:=tokenOpen.Call(winlogon,access,uintptr(unsafe.Pointer(&token)))
 	if ok==0{return 0,e};defer syscall.CloseHandle(syscall.Handle(token))
 	var primary uintptr
