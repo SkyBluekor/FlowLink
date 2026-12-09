@@ -139,7 +139,10 @@ func offerPreparedUpdate() {
 	rememberUI()
 	proc(u,"DestroyWindow").Call(hwnd)
 }
+var updateHealthSent bool
 func signalUpdateHealth() {
+	if updateHealthSent { return }
+	updateHealthSent = true
 	if len(os.Args)==3 && os.Args[1]=="--update-health" {
 		path:=os.Args[2]
 		dir:=filepath.Dir(path)
