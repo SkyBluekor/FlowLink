@@ -175,7 +175,7 @@ func readFull(r io.Reader,n int)([]byte,error){b:=make([]byte,n);_,e:=io.ReadFul
 // ServeInput is a local-only broker. It accepts one protected installed app,
 // binds the pipe to one live authenticated link, and checks local consent on
 // every event. Remote peers never receive this pipe or service credentials.
-func ServeInput(manager *Manager,host *servicestate.Runtime,exe string,stop <-chan struct{}){
+func ServeInput(manager *Manager,host *servicestate.Runtime,exe string,stop <-chan struct{},sessionChanged <-chan struct{}){
 	if manager==nil||host==nil||!protectedInstall(exe){return}
 	for{
 		select{case <-stop:return;default:}
@@ -187,12 +187,23 @@ func ServeInput(manager *Manager,host *servicestate.Runtime,exe string,stop <-ch
 		go func(){ok,_,err:=connectPipe.Call(h,0);if ok!=0||err==errorPipeConnectedServer{connected<-nil}else{connected<-err}}()
 		select{
 		case <-stop:cancelPipeIO.Call(h,0);syscall.CloseHandle(syscall.Handle(h));return
+		case <-sessionChanged:cancelPipeIO.Call(h,0);syscall.CloseHandle(syscall.Handle(h));continue
 		case <-time.After(30*time.Second):cancelPipeIO.Call(h,0);syscall.CloseHandle(syscall.Handle(h));continue
 		case e=<-connected:if e!=nil{syscall.CloseHandle(syscall.Handle(h));continue}
 		}
 		id,e:=verifyClient(h,exe,uint32(session),userSID,logon)
-		if e==nil{serveClient(h,id,manager,host)}
-		disconnectNamedPipe.Call(h);syscall.CloseHandle(syscall.Handle(h))
+		if e==nil{
+			done:=make(chan struct{})
+			go func(){serveClient(h,id,manager,host);close(done)}()
+			select{
+			case <-stop:
+				syscall.CloseHandle(syscall.Handle(h));<-done;return
+			case <-sessionChanged:
+				syscall.CloseHandle(syscall.Handle(h));<-done
+			case <-done:
+				syscall.CloseHandle(syscall.Handle(h))
+			}
+		}else{syscall.CloseHandle(syscall.Handle(h))}
 	}
 }
 var disconnectNamedPipe=syscall.NewLazyDLL("kernel32.dll").NewProc("DisconnectNamedPipe")
@@ -202,6 +213,7 @@ func serveClient(h uintptr,id clientIdentity,manager *Manager,host *servicestate
 	hello,e:=DecodeHello(b);if e!=nil{return}
 	binding:=servicepolicy.Binding{UserSID:id.SID,SessionID:id.Session,LogonID:id.Logon,PeerIdentity:hello.Peer,LinkEpoch:hello.Epoch}
 	if !bindingValid(binding){return}
+	if writeFull(f,(Response{Status:StatusAccepted,Sequence:1}).Encode())!=nil{return}
 	for{
 		b,e=readFull(f,RequestSize);if e!=nil{return}
 		req,e:=DecodeRequest(b);if e!=nil{return}
