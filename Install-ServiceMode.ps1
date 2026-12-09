@@ -12,13 +12,17 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $args = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"'
-    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $args -Wait
-    exit $LASTEXITCODE
+    $elevated = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $args -Wait -PassThru
+    exit $elevated.ExitCode
 }
 if (Get-Process -Name FlowLink -ErrorAction SilentlyContinue) {
     throw 'Close FlowLink on this PC before installing service mode. Use tray > Full Exit.'
 }
 $dest = Join-Path $env:ProgramFiles 'FlowLink'
+if (Test-Path -LiteralPath $dest) {
+    $existing = Get-Item -LiteralPath $dest -Force
+    if (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Existing FlowLink install path is a reparse point.' }
+}
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
 & icacls.exe $dest /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not protect the FlowLink install directory.' }
