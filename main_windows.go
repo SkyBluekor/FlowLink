@@ -994,8 +994,8 @@ func mouseData(p packet) uint32 {
 	return 0
 }
 func releaseRemote() {
-	if !desktopReady.Load() {
-		// Preserve held inputs for release-only cleanup on the ordinary desktop.
+	if !desktopReady.Load() && !privilegedDesktopReady.Load() {
+		// Preserve held inputs for release-only cleanup when no authorized desktop agent is active.
 		// Do not inject any event into an inaccessible desktop.
 		remoteOn.Store(false)
 		remoteReturnGuard=returnGuard{}
