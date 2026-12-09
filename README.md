@@ -5,7 +5,7 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.2.5 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
+> Development preview 0.2.6 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
 
 ## Features / 주요 기능
 
@@ -43,9 +43,15 @@ Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Wi
 
 Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA%\FlowLink\diagnostics.log` and `diagnostics.log.1` (approximately 4 MiB each). A background watchdog samples every second and records periodic snapshots every five seconds, and faster during detected stalls. The tray menu includes **멈춤 진단 기록** and **진단 로그 폴더**. Provide both PCs' logs after a freeze. Snapshots contain aggregate input counters, queue depth, control state, RTT, UI/clipboard/transport/receiver work duration, cursor failures, active file transfer count, CPU load and available RAM. Only when cursor placement cannot be confirmed, a diagnostic event records requested/observed cursor coordinates, virtual-screen/clip rectangles and the foreground process name; normal mouse movement and keystroke values, clipboard contents, file names and pairing codes are not logged. Movement coalescing means queued/sent/processed counts are not directly comparable packet-for-packet. A full process or OS hang may prevent recording until recovery. GPU utilization is not sampled.
 
+## 0.2.6 changes
+
+- Receiver movement accepts up to a two-pixel coordinate difference, preventing false cursor failures from the small offsets observed in the 0.2.5 laptop log.
+- Receiver entry waits up to 64ms for Windows to apply the initial cursor move; ordinary movement uses a bounded 16ms confirmation window.
+- This addresses the 0.2.5 laptop diagnostic pattern where `SendInput` accepted an event but `GetCursorPos` reported a 2px difference (outside the previous 1px tolerance), while an initial receiver-entry move did not confirm within 8ms and a later cursor recovery was recorded about 55ms afterward. Mem Reduct must still be re-tested on both physical PCs.
+
 ## 0.2.5 changes
 
-- Cursor confirmation now polls for up to 8ms and accepts a one-pixel coordinate difference, avoiding a false failure from immediate sampling or pixel normalization.
+- Cursor confirmation originally polled for up to 8ms and accepted a one-pixel coordinate difference, avoiding a false failure from immediate sampling or pixel normalization.
 - Cursor mismatch diagnostics record target/observed coordinates, screen and ClipCursor rectangles, foreground process name and SendInput result.
 - A 100ms receiver watchdog now returns control after a persistent cursor-placement failure even when no more mouse packets arrive. It does not bypass Windows cursor clipping or privilege restrictions.
 

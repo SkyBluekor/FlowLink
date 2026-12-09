@@ -36,7 +36,7 @@ func logCursorPositionMismatch(target, observed point, readOK bool, sendCount ui
 		r.L,r.T,r.R,r.B,clipOK!=0,clip.L,clip.T,clip.R,clip.B,app,protected))
 }
 
-func remoteMoveTo(target point,r rect) bool {
+func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 	var i input
 	*(*mouseInput)(unsafe.Pointer(&i.Data[0]))=mouseInput{
 		X:absoluteMouseAxis(target.X,r.L,r.width()),
@@ -52,8 +52,10 @@ func remoteMoveTo(target point,r rect) bool {
 	}
 	// SendInput queues an event; GetCursorPos may still expose the previous
 	// position briefly. Poll for a bounded interval instead of failing after
-	// a single 1ms sample. One pixel of rounding tolerance avoids false faults.
-	deadline:=time.Now().Add(cursorConfirmTimeout)
+	// a single 1ms sample. Two pixels of tolerance absorb Windows' absolute
+	// coordinate normalization. Receiver entry gets a longer settling window.
+	if confirmTimeout<=0 {confirmTimeout=cursorMoveConfirmTimeout}
+	deadline:=time.Now().Add(confirmTimeout)
 	var pos point
 	var ok bool
 	for {
