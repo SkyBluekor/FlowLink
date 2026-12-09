@@ -5,8 +5,10 @@ package main
 import (
 	"bufio"
 	"crypto/tls"
+	"crypto/sha256"
 	"fmt"
 	"flowlink/internal/wininput"
+	"flowlink/internal/secureinput"
 	"net"
 	"path/filepath"
 	"runtime"
@@ -84,7 +86,20 @@ func screen() rect {
 	d, _, _ := metrics.Call(79)
 	return rect{int32(a), int32(b), int32(a) + int32(c), int32(b) + int32(d)}
 }
+func currentSecureClient()*secureinput.Client{secureClientMu.RLock();defer secureClientMu.RUnlock();return secureClient}
+func replaceSecureClient(c *secureinput.Client){
+	secureClientMu.Lock();old:=secureClient;secureClient=c;secureClientMu.Unlock()
+	if old!=nil{old.Close()}
+}
+func closeSecureClient(){replaceSecureClient(nil)}
+func rememberSecureCursor(r secureinput.Response){
+	if r.Status!=secureinput.StatusAccepted{return}
+	secureCursorMu.Lock();secureCursor=point{r.X,r.Y};secureCursorMu.Unlock();secureCursorValid.Store(true)
+}
 func readCursorPosition() (point,bool) {
+	if privilegedDesktopReady.Load()&&secureCursorValid.Load(){
+		secureCursorMu.RLock();p:=secureCursor;secureCursorMu.RUnlock();return p,true
+	}
 	var p point
 	ok,_,_:=getCursor.Call(ptr(&p))
 	return p,ok!=0
@@ -182,6 +197,12 @@ var buttons = map[uint32]bool{}
 var suppressed = map[uint32]bool{}
 var suppressedMouse = map[uint32]bool{}
 var remoteOn atomic.Bool
+var privilegedDesktopReady atomic.Bool
+var secureClientMu sync.RWMutex
+var secureClient *secureinput.Client
+var secureCursorMu sync.RWMutex
+var secureCursor point
+var secureCursorValid atomic.Bool
 var remoteSide uint32
 var remoteLast point
 var remoteHeldKeys = map[uint32]packet{}
@@ -240,6 +261,9 @@ func stopSession() {
 	}
 	sessionMu.Unlock()
 	connected.Store(false)
+	closeSecureClient()
+	privilegedDesktopReady.Store(false)
+	secureCursorValid.Store(false)
 	linkEpoch.Add(1)
 	inputInboxRemote.signal()
 	localReturn(false)
@@ -372,7 +396,7 @@ func receiver(ip string) {
 				if !assignConn(c, gen) {
 					return
 				}
-				runLink(c, r, ch, gen, 2, pairing{})
+				runLink(c, r, ch, gen, 2, pairing{Secret:secret})
 				if still(gen) {
 					say("연결 끊김 · 자동 재연결 대기 중")
 				}
@@ -445,6 +469,10 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	fileLinkDone = done
 	sessionMu.Unlock()
 	epoch := linkEpoch.Add(1)
+	if rl==2 {
+		peerHash:=sha256.Sum256([]byte(peer.Secret))
+		if sc,e:=secureinput.Open(peerHash,epoch);e==nil{replaceSecureClient(sc);diagnostic("privileged input broker connected")}else{replaceSecureClient(nil);diagnostic("privileged input broker unavailable")}
+	}
 	peerClipboardFeatures.Store(0)
 	peerDesktopPaused.Store(false)
 	peerVersion.Store("")
@@ -460,6 +488,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	end := func() { once.Do(func() { close(done); c.Close() }) }
 	defer func() {
 		end()
+		if rl==2 {closeSecureClient();privilegedDesktopReady.Store(false);secureCursorValid.Store(false)}
 		if still(gen) {
 			connected.Store(false)
 			inputInboxRemote.signal()
@@ -908,11 +937,25 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 
 // INPUT union is 40 bytes on Windows x64. KEYBDINPUT/MOUSEINPUT share offset 8.
 func injectMouse(flags,data uint32) bool {
-	if !desktopReady.Load() {return false}
+	if privilegedDesktopReady.Load()||secureinput.ForegroundElevated(){
+		if c:=currentSecureClient();c!=nil{
+			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindMouse,Flags:flags,Data:data})
+			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
+			if !desktopReady.Load(){return false}
+		}else if !desktopReady.Load(){return false}
+	}
+	if !desktopReady.Load(){return false}
 	return wininput.Mouse(flags,data)
 }
 func injectKey(p packet,forceUp bool) bool {
-	if !desktopReady.Load() {return false}
+	if privilegedDesktopReady.Load()||secureinput.ForegroundElevated(){
+		if c:=currentSecureClient();c!=nil{
+			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindKey,VK:uint16(p.A),Scan:uint16(p.B),WireFlags:uint16(p.X),ForceUp:forceUp})
+			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
+			if !desktopReady.Load(){return false}
+		}else if !desktopReady.Load(){return false}
+	}
+	if !desktopReady.Load(){return false}
 	return wininput.Key(p.A,p.B,p.X,forceUp)
 }
 
