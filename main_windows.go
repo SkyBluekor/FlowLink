@@ -473,6 +473,18 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	if rl==2 {
 		peerHash:=sha256.Sum256([]byte(peer.Secret))
 		if sc,e:=secureinput.Open(peerHash,epoch);e==nil{replaceSecureClient(sc);diagnostic("privileged input broker connected")}else{replaceSecureClient(nil);diagnostic("privileged input broker unavailable")}
+		go func(){
+			t:=time.NewTicker(5*time.Second);defer t.Stop()
+			for{
+				select{
+				case <-done:return
+				case <-t.C:
+					if currentSecureClient()!=nil{continue}
+					sc,e:=secureinput.Open(peerHash,epoch)
+					if e==nil{replaceSecureClient(sc);diagnostic("privileged input broker reconnected")}
+				}
+			}
+		}()
 	}
 	peerClipboardFeatures.Store(0)
 	peerDesktopPaused.Store(false)
