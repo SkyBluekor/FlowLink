@@ -70,7 +70,7 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 	var pos point
 	var ok bool
 	for {
-		if privilegedDesktopReady.Load(){if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}}}
+		if privilegedDesktopReady.Load()||secureinput.ForegroundElevated(){if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}}}
 		pos,ok=readCursorPosition()
 		if ok&&cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {break}
 		if !time.Now().Before(deadline) {break}
