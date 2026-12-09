@@ -107,6 +107,8 @@ func RunAgent(pipeName,desktop string) error {
 					ok=wininput.Mouse(r.Flags,r.Data)
 				case KindKey:
 					ok=wininput.Key(uint32(r.VK),uint32(r.Scan),int32(r.WireFlags),r.ForceUp)
+				case KindProbe:
+					ok=true
 				}
 				if ok{result.Status=StatusAccepted}else{result.Status=StatusUnavailable}
 				var pos nativePoint
