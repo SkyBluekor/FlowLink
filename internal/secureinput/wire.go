@@ -9,7 +9,7 @@ const (
 	Magic uint32 = 0x314c4646 // "FFL1"
 	Version uint16 = 1
 	HelloSize = 48
-	RequestSize = 40
+	RequestSize = 48
 	ResponseSize = 32
 	KindHello uint16 = 0
 	KindMove uint16 = 1
@@ -30,6 +30,7 @@ type Request struct {
 	WireFlags uint16
 	ForceUp bool
 	Sequence uint64
+	AllowedScopes uint32
 }
 type Response struct {
 	Status uint16
@@ -69,6 +70,7 @@ func (r Request) Encode()([]byte,error){
 	binary.LittleEndian.PutUint16(b[28:30],r.WireFlags)
 	if r.ForceUp {b[30]=1}
 	binary.LittleEndian.PutUint64(b[32:40],r.Sequence)
+	binary.LittleEndian.PutUint32(b[40:44],r.AllowedScopes)
 	return b,nil
 }
 func DecodeRequest(b []byte)(Request,error){
@@ -78,8 +80,8 @@ func DecodeRequest(b []byte)(Request,error){
 	if r.Kind<KindMove||r.Kind>KindKey||b[30]>1||b[31]!=0{return Request{},errors.New("invalid secure input fields")}
 	r.Flags=binary.LittleEndian.Uint32(b[8:12]);r.Data=binary.LittleEndian.Uint32(b[12:16])
 	r.X=int32(binary.LittleEndian.Uint32(b[16:20]));r.Y=int32(binary.LittleEndian.Uint32(b[20:24]))
-	r.VK=binary.LittleEndian.Uint16(b[24:26]);r.Scan=binary.LittleEndian.Uint16(b[26:28]);r.WireFlags=binary.LittleEndian.Uint16(b[28:30]);r.ForceUp=b[30]==1;r.Sequence=binary.LittleEndian.Uint64(b[32:40])
-	if r.Sequence==0{return Request{},errors.New("missing secure input sequence")}
+	r.VK=binary.LittleEndian.Uint16(b[24:26]);r.Scan=binary.LittleEndian.Uint16(b[26:28]);r.WireFlags=binary.LittleEndian.Uint16(b[28:30]);r.ForceUp=b[30]==1;r.Sequence=binary.LittleEndian.Uint64(b[32:40]);r.AllowedScopes=binary.LittleEndian.Uint32(b[40:44])
+	if r.Sequence==0||r.AllowedScopes&^uint32(7)!=0||b[44]!=0||b[45]!=0||b[46]!=0||b[47]!=0{return Request{},errors.New("invalid secure input metadata")}
 	switch r.Kind {
 	case KindMove:
 		if r.X<0||r.X>65535||r.Y<0||r.Y>65535{return Request{},errors.New("invalid absolute cursor coordinates")}
