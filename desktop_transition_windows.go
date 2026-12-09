@@ -13,7 +13,6 @@ var peerDesktopPaused atomic.Bool
 var desktopGeneration atomic.Uint64
 var lastDesktopProbe time.Time // input worker only
 var uiDesktopGeneration uint64 // UI thread only
-var uiDesktopWasReady bool
 
 // Read-only detection. Never attach to another desktop, request write rights,
 // change UAC policy, or install a privileged service from this process.
@@ -77,14 +76,13 @@ func syncDesktopUI() {
 			clear(suppressed)
 			clear(suppressedMouse)
 			cooldown=time.Now().Add(250*time.Millisecond)
-			if uiDesktopWasReady==false && mouseCallback!=0 && keyCallback!=0 {
+			if mouseCallback!=0 && keyCallback!=0 {
 				if !installHooks() {diagnostic("ordinary desktop hook restore failed")}
 			}
 			edgeNote="일반 화면 복귀 · 경계 이동 가능"
 		}
-		uiDesktopWasReady=ready
 	}
-	if active.Load() && (!ready || peerDesktopPaused.Load()) {
+	if active.Load() && !desktopHandoffAllowed(ready,peerDesktopPaused.Load()) {
 		localReturn(true)
 		edgeNote="보안 화면 · 로컬 입력 사용"
 	}
