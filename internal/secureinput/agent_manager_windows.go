@@ -175,6 +175,7 @@ func (a *Agent) Close(){
 func NewManager(exe string,session uint32)*Manager{return &Manager{agents:map[string]*Agent{},exe:exe,session:session}}
 func (m *Manager) Start()error{
 	m.mu.Lock();defer m.mu.Unlock()
+	if !protectedInstall(m.exe){return errors.New("service executable must be in protected Program Files\\FlowLink")}
 	for _,d:=range []string{"Default","Winlogon"}{
 		if _,ok:=m.agents[d];ok{continue}
 		a,e:=startAgent(m.exe,d,m.session)
@@ -206,4 +207,10 @@ func (m *Manager) Close(){
 
 func (m *Manager) Probe(sequence uint64,allowedScopes uint32)(Response,error){
 	return m.Inject(Request{Kind:KindProbe,Sequence:sequence},allowedScopes)
+}
+
+func (m *Manager) Restart(session uint32)error{
+	m.Close()
+	m.mu.Lock();m.session=session;m.mu.Unlock()
+	return m.Start()
 }
