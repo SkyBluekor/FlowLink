@@ -35,10 +35,10 @@ const (
 var serverK=syscall.NewLazyDLL("kernel32.dll")
 var serverA=syscall.NewLazyDLL("advapi32.dll")
 var serverWTS=syscall.NewLazyDLL("wtsapi32.dll")
+var getActiveSession=serverK.NewProc("WTSGetActiveConsoleSessionId")
 var createPipe=serverK.NewProc("CreateNamedPipeW")
 var connectPipe=serverK.NewProc("ConnectNamedPipe")
 var getClientPID=serverK.NewProc("GetNamedPipeClientProcessId")
-var getServerPID=serverK.NewProc("GetNamedPipeServerProcessId")
 var convertSDDL=serverA.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
 var freeLocal=serverK.NewProc("LocalFree")
 var queryUserToken=serverWTS.NewProc("WTSQueryUserToken")
@@ -66,7 +66,7 @@ type tokenStats struct{
 type clientIdentity struct{PID,Session uint32;Path,SID string;Logon uint64}
 
 func utf16(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
-func fileAttrs(path string)(uint32,bool){v,_,e:=getAttrs.Call(uintptr(unsafe.Pointer(utf16(path))));return uint32(v),v!=^uintptr(0)&&e==nil}
+func fileAttrs(path string)(uint32,bool){v,_,_:=getAttrs.Call(uintptr(unsafe.Pointer(utf16(path))));return uint32(v),v!=^uintptr(0)}
 func noReparse(path string)bool{a,ok:=fileAttrs(path);return ok&&a&fileAttributeReparse==0}
 func protectedInstall(exe string)bool{
 	pf:=os.Getenv("ProgramFiles");if pf==""{return false}
@@ -163,6 +163,9 @@ func consentFromRegistry()(servicepolicy.Consent,error){
 	c=servicepolicy.Consent{LocalAdminApproved:true,Scopes:scopes,Revision:uint64(rev)}
 	return c,nil
 }
+type pipeHandle struct{h syscall.Handle}
+func (p pipeHandle) Read(b []byte)(int,error){var n uint32;e:=syscall.ReadFile(p.h,b,&n,nil);return int(n),e}
+func (p pipeHandle) Write(b []byte)(int,error){var n uint32;e:=syscall.WriteFile(p.h,b,&n,nil);return int(n),e}
 func writeFull(w io.Writer,b []byte)error{
 	for len(b)>0{n,e:=w.Write(b);if e!=nil{return e};if n==0{return io.ErrShortWrite};b=b[n:]}
 	return nil
@@ -176,7 +179,7 @@ func ServeInput(manager *Manager,host *servicestate.Runtime,exe string,stop <-ch
 	if manager==nil||host==nil||!protectedInstall(exe){return}
 	for{
 		select{case <-stop:return;default:}
-		session,_,_:=serverWTS.NewProc("WTSGetActiveConsoleSessionId").Call()
+		session,_,_:=getActiveSession.Call()
 		if session==0xffffffff{time.Sleep(time.Second);continue}
 		userSID,logon,e:=sessionUser(uint32(session));if e!=nil{time.Sleep(time.Second);continue}
 		h,_,e:=pipeForUser(userSID);if e!=nil{time.Sleep(time.Second);continue}
@@ -194,8 +197,7 @@ func ServeInput(manager *Manager,host *servicestate.Runtime,exe string,stop <-ch
 }
 var disconnectNamedPipe=syscall.NewLazyDLL("kernel32.dll").NewProc("DisconnectNamedPipe")
 func serveClient(h uintptr,id clientIdentity,manager *Manager,host *servicestate.Runtime){
-	f:=os.NewFile(h,inputPipeName)
-	defer f.Close()
+	f:=pipeHandle{syscall.Handle(h)}
 	b,e:=readFull(f,HelloSize);if e!=nil{return}
 	hello,e:=DecodeHello(b);if e!=nil{return}
 	binding:=servicepolicy.Binding{UserSID:id.SID,SessionID:id.Session,LogonID:id.Logon,PeerIdentity:hello.Peer,LinkEpoch:hello.Epoch}
