@@ -468,6 +468,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 				return
 			}
 			lastPeer.Store(time.Now().UnixNano())
+			if p.T == "move" || p.T == "mouse" || p.T == "key" { diagReceived.Add(1) }
 			switch p.T {
 			case "ping":
 				if !q.push(packet{T: "pong", N: p.N}) {
@@ -509,7 +510,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 		case <-done:
 			return
 		case <-ping.C:
-			if e := writePacket(c, packet{T: "ping", N: time.Now().UnixNano()}); e != nil {
+			if e := diagnosticWritePacket(c, packet{T: "ping", N: time.Now().UnixNano()}); e != nil {
 				return
 			}
 		case <-tick.C:
@@ -518,14 +519,14 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 				return
 			}
 			for _, p := range items {
-				if e := writePacket(c, p); e != nil {
+				if e := diagnosticWritePacket(c, p); e != nil {
 					return
 				}
 			}
 			if len(items) == 0 {
 				select {
 				case p := <-clipboardOut:
-					if e := writePacket(c, p); e != nil {
+					if e := diagnosticWritePacket(c, p); e != nil {
 						return
 					}
 				default:
@@ -573,6 +574,12 @@ func drainRemote() {
 		}
 	}
 }
+func diagnosticWritePacket(c net.Conn, p packet) error {
+	defer diagMark(&diagWrite)()
+	e := writePacket(c,p)
+	if e != nil { diagnostic("transport write failed") } else if p.T == "move" || p.T == "mouse" || p.T == "key" { diagSent.Add(1) }
+	return e
+}
 func queue(p packet) bool {
 	if !connected.Load() {
 		return false
@@ -584,10 +591,12 @@ func queue(p packet) bool {
 		post.Call(hwnd, wmApp+1, 0, 0)
 		return false
 	}
+	if p.T == "move" || p.T == "mouse" || p.T == "key" { diagQueued.Add(1) }
 	return true
 }
 func localReturn(notify bool) {
 	if active.Swap(false) {
+		diagnostic(fmt.Sprintf("controller local return notify=%t connected=%t",notify,connected.Load()))
 		anchorSet = false
 		if notify {
 			queue(packet{T: "leave"})
@@ -678,6 +687,8 @@ func installHooks() bool {
 		return false
 	}
 	lastHookMove = time.Now()
+		diagLastMove.Store(lastHookMove.UnixNano())
+		diagHook.Add(1)
 	lastPollCursor = cursor()
 	lastMouse = lastPollCursor
 	return true
@@ -1218,6 +1229,7 @@ var appName string
 var clipPending *string
 
 func uiTick() {
+	defer diagMark(&diagUI)()
 	tickCount++
 	if role.Load() == 1 && connected.Load() {
 		pos := cursor()
@@ -1394,6 +1406,8 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 			} else {
 				describe("받기 시작을 먼저 눌러주세요.")
 			}
+		case idFreeze:
+			markFreeze()
 		case idUpdate:
 			startUpdateCheck()
 		case idRecover:
@@ -1537,6 +1551,7 @@ func main() {
 	}
 	initUI()
 	go diagnosticWriter()
+	go diagnosticWatchdog()
 	diagnostic("FlowLink "+appVersion+" startup")
 	go inputWorker()
 	restoreUI()
