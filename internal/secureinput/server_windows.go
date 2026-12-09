@@ -23,7 +23,7 @@ const (
 	pipeFirstInstance=0x00080000
 	pipeByte=0
 	pipeWaitMode=0
-	pipeRejectRemote=0x00000008
+	inputPipeRejectRemote=0x00000008
 	fileAttributeReparse=0x00000400
 	tokenUserClass=1
 	tokenStatisticsClass=10
@@ -135,7 +135,7 @@ func pipeForUser(userSID string)(uintptr,uintptr,error){
 	if ok==0{return 0,0,e}
 	sa:=pipeSecurityAttributes{Length:uint32(unsafe.Sizeof(pipeSecurityAttributes{})),Descriptor:sd}
 	name:=utf16(inputPipeName)
-	h,_,e:=createPipe.Call(uintptr(unsafe.Pointer(name)),pipeDuplex|pipeFirstInstance,pipeByte|pipeWaitMode|pipeRejectRemote,1,4096,4096,0,uintptr(unsafe.Pointer(&sa)))
+	h,_,e:=createPipe.Call(uintptr(unsafe.Pointer(name)),pipeDuplex|pipeFirstInstance,pipeByte|pipeWaitMode|inputPipeRejectRemote,1,4096,4096,0,uintptr(unsafe.Pointer(&sa)))
 	freeLocal.Call(sd)
 	if h==0||h==^uintptr(0){return 0,0,e}
 	return h,sd,nil
@@ -145,7 +145,7 @@ func consentFromRegistry()(servicepolicy.Consent,error){
 	const hklm uintptr=0x80000002
 	const keyRead=0x20019
 	var key uintptr
-	ok,_,e:=regOpen.Call(hklm,uintptr(unsafe.Pointer(utf16(`SOFTWARE\FlowLink\SecureInput`))),0,keyRead,uintptr(unsafe.Pointer(&key)))
+	ok,_,_:=regOpen.Call(hklm,uintptr(unsafe.Pointer(utf16(`SOFTWARE\FlowLink\SecureInput`))),0,keyRead,uintptr(unsafe.Pointer(&key)))
 	if ok!=0{return c,fmt.Errorf("secure input consent unavailable: %d",ok)}
 	defer regClose.Call(key)
 	read:=func(name string)uint32{
@@ -206,7 +206,6 @@ func ServeInput(manager *Manager,host *servicestate.Runtime,exe string,stop <-ch
 		}else{syscall.CloseHandle(syscall.Handle(h))}
 	}
 }
-var disconnectNamedPipe=syscall.NewLazyDLL("kernel32.dll").NewProc("DisconnectNamedPipe")
 func serveClient(h uintptr,id clientIdentity,manager *Manager,host *servicestate.Runtime){
 	f:=pipeHandle{syscall.Handle(h)}
 	b,e:=readFull(f,HelloSize);if e!=nil{return}
