@@ -13,10 +13,11 @@ import (
 	"syscall"
 	"unsafe"
 	"flowlink/internal/servicestate"
+	"flowlink/internal/servicestatus"
 )
 
 const (
-	serviceName="FlowLinkServicePreview"
+	serviceName=servicestatus.ServiceName
 	ownProcess=0x10
 	stopped=1
 	startPending=2
