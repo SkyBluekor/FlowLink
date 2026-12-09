@@ -26,7 +26,8 @@ const maxUpdateBytes = 32 << 20
 
 var updateBusy atomic.Bool
 var updateButton uintptr
-var updateSlot = make(chan *preparedUpdate, 1)
+type updateResult struct { p *preparedUpdate; err error }
+var updateSlot = make(chan updateResult, 1)
 
 type releaseAsset struct {
 	Name string
@@ -110,27 +111,30 @@ func startUpdateCheck() {
 	describe("GitHub 업데이트 확인 중…")
 	go func(){
 		p,e:=downloadUpdate()
-		if e!=nil{describe("업데이트 확인 실패: "+e.Error());updateBusy.Store(false);return}
-		if p==nil{describe("현재 최신 버전입니다 · "+appVersion);updateBusy.Store(false);return}
-		updateSlot<-p
-		if v,_,_:=post.Call(hwnd,updateReadyMessage,0,0);v==0{<-updateSlot;os.RemoveAll(p.dir);updateBusy.Store(false)}
+		updateSlot<-updateResult{p,e}
+		if v,_,_:=post.Call(hwnd,updateReadyMessage,0,0);v==0{<-updateSlot;if p!=nil{os.RemoveAll(p.dir)};updateBusy.Store(false)}
 	}()
 }
+func updateNotice(s string) { proc(u,"MessageBoxW").Call(hwnd,w(s),w("FlowLink 업데이트"),0x40) }
 func offerPreparedUpdate() {
-	var p *preparedUpdate
-	select {case p=<-updateSlot: default:return}
-	if fileBusy.Load()||active.Load()||remoteOn.Load(){
-		os.RemoveAll(p.dir);updateBusy.Store(false);describe("파일 전송 및 원격 입력을 끝낸 뒤 다시 업데이트하세요.");return
+	var result updateResult
+	select {case result=<-updateSlot: default:return}
+	p:=result.p
+	if result.err!=nil{updateBusy.Store(false);updateNotice("업데이트 확인 실패: "+result.err.Error());return}
+	if p==nil{updateBusy.Store(false);updateNotice("현재 최신 버전입니다 · "+appVersion);return}
+	if activeFileTransfers.Load()>0||len(fileJobs)>0||expectedCopy!=""{
+		os.RemoveAll(p.dir);updateBusy.Store(false);updateNotice("파일 전송을 끝낸 뒤 다시 업데이트하세요.");return
 	}
 	v,_,_:=proc(u,"MessageBoxW").Call(hwnd,w("FlowLink "+p.version+" 설치 준비 완료. 연결 및 설정을 유지하며 FlowLink만 재시작합니다. 계속할까요?"),w("FlowLink 업데이트"),0x24)
-	if v!=6{os.RemoveAll(p.dir);updateBusy.Store(false);describe("업데이트 취소");return}
+	if v!=6{os.RemoveAll(p.dir);updateBusy.Store(false);return}
+	if activeFileTransfers.Load()>0||len(fileJobs)>0||expectedCopy!=""{os.RemoveAll(p.dir);updateBusy.Store(false);updateNotice("파일 전송 중에는 업데이트할 수 없습니다.");return}
 	script:=filepath.Join(p.dir,"apply.ps1")
 	ready:=filepath.Join(p.dir,"ready")
-	if e:=os.WriteFile(script,[]byte(updateApplyScript),0600);e!=nil{os.RemoveAll(p.dir);updateBusy.Store(false);describe("업데이트 준비 실패");return}
+	if e:=os.WriteFile(script,[]byte(updateApplyScript),0600);e!=nil{os.RemoveAll(p.dir);updateBusy.Store(false);updateNotice("업데이트 준비 실패");return}
 	powershell:=filepath.Join(os.Getenv("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe")
 	cmd:=exec.Command(powershell,"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script,"-Target",p.target,"-Payload",p.payload,"-Digest",p.digest,"-ParentPid",fmt.Sprint(os.Getpid()),"-Ready",ready)
 	cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
-	if e:=cmd.Start();e!=nil{os.RemoveAll(p.dir);updateBusy.Store(false);describe("업데이트 실행 실패: "+e.Error());return}
+	if e:=cmd.Start();e!=nil{os.RemoveAll(p.dir);updateBusy.Store(false);updateNotice("업데이트 실행 실패: "+e.Error());return}
 	_ = cmd.Process.Release()
 	rememberUI()
 	proc(u,"DestroyWindow").Call(hwnd)
@@ -150,7 +154,7 @@ $ErrorActionPreference='Stop'
 $backup=$Target+'.previous'
 $staged=$Target+'.incoming'
 $log=Join-Path (Split-Path -Parent $Target) 'update.log'
-function Note($s) { Add-Content -LiteralPath $log -Value ((Get-Date -Format o)+' '+$s) }
+function Note($s) { try { Add-Content -LiteralPath $log -Value ((Get-Date -Format o)+' '+$s) } catch {} }
 $child=$null
 $swapped=$false
 try {
@@ -167,7 +171,7 @@ try {
   $deadline=(Get-Date).AddSeconds(25)
   while((Get-Date) -lt $deadline){
     if($child.HasExited){throw 'New version exited during startup'}
-    if(Test-Path -LiteralPath $Ready){Note 'Update startup verified'; exit 0}
+    if(Test-Path -LiteralPath $Ready){Start-Sleep -Seconds 2; $child.Refresh(); if($child.HasExited){throw 'New version exited after startup'}; Note 'Update startup verified'; exit 0}
     Start-Sleep -Milliseconds 250
     $child.Refresh()
   }
