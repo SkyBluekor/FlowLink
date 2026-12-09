@@ -2,7 +2,7 @@
 // authorization or a signal that privileged input is supported.
 package servicestatus
 
-const ServiceName = "FlowLinkServicePreview"
+const ServiceName = "FlowLinkService"
 
 type State uint32
 const (
