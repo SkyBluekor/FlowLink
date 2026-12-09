@@ -1,0 +1,18 @@
+# 0.3.0 — optional elevated input architecture (design, not implemented)
+
+## User experience
+- Keep the main window unchanged except for the existing connection status.
+- When the privileged component is available, place one advanced-input entry in a compact settings surface. Default off. UAC/lock-screen control require separate explicit local choices. Do not present controls before their backend exists.
+- Installation, activation, revocation and removal need clear local Windows administrator approval. No automatic approval of elevation dialogs, no changes to UAC policy.
+- Distinguish a failed input, an unavailable desktop, and a paused feature. The ordinary path remains usable without installing any service.
+
+## Security and architecture gates before shipping
+The current unsigned per-user EXE in LocalAppData and its updater are not a suitable privileged executable or trust root. Keep network transport, clipboard, discovery, update downloads and the ordinary UI unprivileged. Any optional privileged component must have narrowly scoped responsibilities and a separate administrator-protected install/update/uninstall path. Do not elevate a user-writable binary or accept executable paths, commands or arbitrary files from a peer. Require verified release provenance, protected service configuration, authenticated authorization of the current local user/session and peer, explicit opt-in, and prompt revocation/disconnect on session changes. Do not expose a new privileged network listener. Fail closed for unknown desktops, unpaired peers, stale session tokens, missing consent or component failure. Never record credentials, key contents, or clipboard contents from privileged screens. A security review and real Windows tests are release prerequisites.
+
+## Milestones
+1. Implement and test ordinary desktop detection, pause, return, stale-event discard and recovery. This is 0.2.7.
+2. Design and review component trust boundaries, local authorization and secure packaging, without enabling privileged remote input in the existing unsigned app.
+3. Validate the separate consent UI, install/uninstall and revocation behavior, then implementation of the approved elevated input feature.
+4. Validate using two actual Windows PCs: Mem Reduct, Task Manager, ordinary elevated windows, UAC approve/cancel with explicit consent, UAC denied/no consent, lock/unlock with separate opt-in, disconnect during dialog, restart, privilege mismatch, stale packets, service failure, malicious/unpaired peer, update/rollback, and no regression in games, full-screen video, text/image/file clipboard. Test refusal when authorization is absent. Record observed results, not just build success.
+
+References: Microsoft PowerToys Mouse Without Borders service-mode documentation (https://learn.microsoft.com/windows/powertoys/mouse-without-borders), Windows desktop access rights (https://learn.microsoft.com/windows/win32/winstation/desktop-security-and-access-rights), and UAC behavior (https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/how-it-works).

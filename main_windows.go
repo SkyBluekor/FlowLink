@@ -446,6 +446,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	sessionMu.Unlock()
 	epoch := linkEpoch.Add(1)
 	peerClipboardFeatures.Store(0)
+	peerDesktopPaused.Store(false)
 	peerVersion.Store("")
 	fileRateLimit.Store(initialFileRate)
 	connected.Store(true)
@@ -483,14 +484,14 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			if p.T == "move" || p.T == "mouse" || p.T == "key" { diagReceived.Add(1) }
 			switch p.T {
 			case "ping":
-				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);notePeerVersion(p.S)}
-				if !q.push(packet{T: "pong", N: p.N, A:featureImageClipboard,S:appVersion}) {
+				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updatePeerDesktop(p.A);notePeerVersion(p.S)}
+				if !q.push(packet{T: "pong", N: p.N, A:desktopFeatureBits(desktopReady.Load()),S:appVersion}) {
 					return
 				}
 			case "pong":
 				latency:=time.Duration(time.Now().UnixNano()-p.N)
 				rtt.Store(int64(latency))
-				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);notePeerVersion(p.S);updateFileRate(latency)}
+				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updatePeerDesktop(p.A);notePeerVersion(p.S);updateFileRate(latency)}
 			case "clip", "clipfiles", "clipimage":
 				if enabledClip.Load() {
 					p.epoch = epoch
@@ -526,7 +527,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			return
 		case <-ping.C:
 			if time.Now().UnixNano()-lastPeer.Load()>int64(time.Second){updateFileRate(0)}
-			if e := diagnosticWritePacket(c, packet{T: "ping", N: time.Now().UnixNano(), A:featureImageClipboard,S:appVersion}); e != nil {
+			if e := diagnosticWritePacket(c, packet{T: "ping", N: time.Now().UnixNano(), A:desktopFeatureBits(desktopReady.Load()),S:appVersion}); e != nil {
 				return
 			}
 		case <-tick.C:
@@ -583,10 +584,10 @@ func drainRemote() {
 			continue
 		}
 		if p.T == "clip" || p.T == "clipfiles" || p.T=="clipimage" {
-			if enabledClip.Load() {
+			if enabledClip.Load() && desktopReady.Load() {
 				clipboardPoll()
 				acceptClipboard(p)
-			}
+			} else {resolveRemotePaste(p.ticket)}
 		}
 	}
 }
@@ -617,6 +618,7 @@ func localReturn(notify bool) {
 		if notify {
 			queue(packet{T: "leave"})
 		}
+		if !desktopReady.Load() {return}
 		r := screen()
 		x := r.R - 12
 		if side.Load() == 1 {
@@ -633,6 +635,7 @@ func returnAt(y int32, token int64) {
 	}
 	diagnostic("controller received edge return")
 	localReturn(false)
+	if !desktopReady.Load() {return}
 	r := screen()
 	x := r.R - 12
 	if side.Load() == 1 {
@@ -730,7 +733,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 		return pass(mh, n, wparam, lparam)
 	}
 	m := *(*mouseHook)(unsafe.Pointer(lparam))
-	if m.Flags&1 != 0 || role.Load() != 1 {
+	if m.Flags&1 != 0 || role.Load() != 1 || !desktopReady.Load() {
 		return pass(mh, n, wparam, lparam)
 	}
 	typ := uint32(wparam)
@@ -783,7 +786,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 	if typ == wmMouseMove {
 		old := lastMouse
 		lastMouse = m.Pt
-		if connected.Load() && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
+		if connected.Load() && desktopHandoffAllowed(desktopReady.Load(),peerDesktopPaused.Load()) && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
 			r := screen()
 			right := side.Load() == 0
 			edge := (right && m.Pt.X >= r.R-1 && m.Pt.X >= old.X) || (!right && m.Pt.X <= r.L && m.Pt.X <= old.X)
@@ -851,7 +854,7 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 		return pass(kh, n, wparam, lparam)
 	}
 	m := *(*keyHook)(unsafe.Pointer(lparam))
-	if m.Flags&0x10 != 0 {
+	if m.Flags&0x10 != 0 || !desktopReady.Load() {
 		return pass(kh, n, wparam, lparam)
 	}
 	up := m.Flags&0x80 != 0
@@ -923,12 +926,14 @@ type keyInput struct {
 }
 
 func injectMouse(flags, data uint32) bool {
+	if !desktopReady.Load() {return false}
 	var i input
 	*(*mouseInput)(unsafe.Pointer(&i.Data[0])) = mouseInput{Flags: flags, Data: data}
 	v, _, _ := sendInput.Call(1, ptr(&i), unsafe.Sizeof(i))
 	return v == 1
 }
 func injectKey(p packet, forceUp bool) bool {
+	if !desktopReady.Load() {return false}
 	var i input
 	i.Kind = 1
 	flags := uint32(0)
@@ -983,6 +988,16 @@ func mouseData(p packet) uint32 {
 	return 0
 }
 func releaseRemote() {
+	if !desktopReady.Load() {
+		// Preserve held inputs for release-only cleanup on the ordinary desktop.
+		// Do not inject any event into an inaccessible desktop.
+		remoteOn.Store(false)
+		remoteReturnGuard=returnGuard{}
+		remoteMoveFailureSince=time.Time{}
+		suppressRemoteV=false
+		clearInjectionWarning()
+		return
+	}
 	for _, p := range remoteHeldKeys {
 		injectKey(p, true)
 	}
@@ -1255,8 +1270,9 @@ func uiTick() {
 	defer func(){diagLastUI.Store(time.Now().UnixNano());diagUI.Store(0);signalUpdateHealth()}()
 	diagUI.Store(time.Now().UnixNano())
 	tickCount++
+	syncDesktopUI()
 	updateButtonState()
-	if role.Load() == 1 && connected.Load() {
+	if desktopReady.Load() && role.Load() == 1 && connected.Load() {
 		pos := cursor()
 		// A physical cursor that moves without our hook seeing events is evidence
 		// that Windows removed the low-level hook. Reinstall and fail local.
@@ -1340,6 +1356,10 @@ func uiTick() {
 				}
 			}
 		}
+	}
+	if connected.Load() && (!desktopReady.Load() || peerDesktopPaused.Load()) {
+		s="연결 유지 · 보안 화면 대기"
+		d="보안 화면은 해당 PC에서 직접 조작하세요."
 	}
 	if s != lastUI {
 		txt(statusBox, s)

@@ -37,6 +37,7 @@ func logCursorPositionMismatch(target, observed point, readOK bool, sendCount ui
 }
 
 func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
+	if !desktopReady.Load() {return false}
 	var i input
 	*(*mouseInput)(unsafe.Pointer(&i.Data[0]))=mouseInput{
 		X:absoluteMouseAxis(target.X,r.L,r.width()),
