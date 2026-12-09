@@ -26,7 +26,6 @@ const maxUpdateBytes = 32 << 20
 
 var updateBusy atomic.Bool
 var updateButton uintptr
-var pendingUpdate *preparedUpdate
 var updateSlot = make(chan *preparedUpdate, 1)
 
 type releaseAsset struct {
@@ -118,13 +117,12 @@ func startUpdateCheck() {
 	}()
 }
 func offerPreparedUpdate() {
-	select {case pendingUpdate=<-updateSlot: default:return}
-	p:=pendingUpdate
-	pendingUpdate=nil
+	var p *preparedUpdate
+	select {case p=<-updateSlot: default:return}
 	if fileBusy.Load()||active.Load()||remoteOn.Load(){
 		os.RemoveAll(p.dir);updateBusy.Store(false);describe("파일 전송 및 원격 입력을 끝낸 뒤 다시 업데이트하세요.");return
 	}
-	v,_,_:=proc(u,"MessageBoxW").Call(hwnd,w("FlowLink "+p.version+" 설치 준비 완료. 연결 및 설정을 유지하며 이 PC를 재시작합니다. 계속할까요?"),w("FlowLink 업데이트"),0x24)
+	v,_,_:=proc(u,"MessageBoxW").Call(hwnd,w("FlowLink "+p.version+" 설치 준비 완료. 연결 및 설정을 유지하며 FlowLink만 재시작합니다. 계속할까요?"),w("FlowLink 업데이트"),0x24)
 	if v!=6{os.RemoveAll(p.dir);updateBusy.Store(false);describe("업데이트 취소");return}
 	script:=filepath.Join(p.dir,"apply.ps1")
 	ready:=filepath.Join(p.dir,"ready")
