@@ -1,5 +1,26 @@
 package main
 
+import "time"
+
+// Cursor position confirmation is intentionally tolerant of one-pixel
+// normalization/desktop rounding differences. A persistent mismatch is still
+// treated as a failed move and safely returns control.
+const cursorConfirmTolerance int32 = 1
+const cursorConfirmTimeout = 8 * time.Millisecond
+const cursorFailureTimeout = 900 * time.Millisecond
+
+func cursorPositionMatches(actualX, actualY, targetX, targetY, tolerance int32) bool {
+	dx:=int64(actualX)-int64(targetX)
+	dy:=int64(actualY)-int64(targetY)
+	if dx<0 {dx=-dx}
+	if dy<0 {dy=-dy}
+	return dx<=int64(tolerance)&&dy<=int64(tolerance)
+}
+
+func cursorFailureExpired(since, now time.Time) bool {
+	return !since.IsZero() && now.Sub(since)>=cursorFailureTimeout
+}
+
 // Map a virtual desktop pixel to its 16-bit SendInput cell center.
 func absoluteMouseAxis(pixel, origin, span int32) int32 {
 	if span <= 0 { return 0 }

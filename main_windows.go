@@ -1016,8 +1016,11 @@ func handleRemote(p packet) {
 		}
 		y := r.T + p.Y*(r.height()-1)/10000
 		remoteOn.Store(true)
-		remoteMoveTo(point{x,y},r)
-		diagnostic("receiver entered")
+		if remoteMoveTo(point{x,y},r) {
+			diagnostic("receiver entered")
+		} else {
+			diagnostic("receiver enter cursor placement pending")
+		}
 	case "leave":
 		releaseRemote()
 	case "move":
