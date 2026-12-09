@@ -97,7 +97,7 @@ func rememberSecureCursor(r secureinput.Response){
 	secureCursorMu.Lock();secureCursor=point{r.X,r.Y};secureCursorMu.Unlock();secureCursorValid.Store(true)
 }
 func readCursorPosition() (point,bool) {
-	if privilegedDesktopReady.Load()&&secureCursorValid.Load(){
+	if (privilegedDesktopReady.Load()||secureinput.ForegroundElevated())&&secureCursorValid.Load(){
 		secureCursorMu.RLock();p:=secureCursor;secureCursorMu.RUnlock();return p,true
 	}
 	var p point
