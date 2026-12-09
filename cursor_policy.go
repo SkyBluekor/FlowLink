@@ -9,9 +9,9 @@ const cursorConfirmTolerance int32 = 1
 const cursorConfirmTimeout = 8 * time.Millisecond
 const cursorFailureTimeout = 900 * time.Millisecond
 
-func cursorPositionMatches(actual, target point, tolerance int32) bool {
-	dx:=int64(actual.X)-int64(target.X)
-	dy:=int64(actual.Y)-int64(target.Y)
+func cursorPositionMatches(actualX, actualY, targetX, targetY, tolerance int32) bool {
+	dx:=int64(actualX)-int64(targetX)
+	dy:=int64(actualY)-int64(targetY)
 	if dx<0 {dx=-dx}
 	if dy<0 {dy=-dy}
 	return dx<=int64(tolerance)&&dy<=int64(tolerance)
