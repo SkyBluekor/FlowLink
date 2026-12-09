@@ -203,3 +203,7 @@ func (m *Manager) Close(){
 	for _,a:=range m.agents{a.Close()}
 	m.agents=map[string]*Agent{}
 }
+
+func (m *Manager) Probe(sequence uint64,allowedScopes uint32)(Response,error){
+	return m.Inject(Request{Kind:KindProbe,Sequence:sequence},allowedScopes)
+}
