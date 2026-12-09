@@ -19,3 +19,7 @@ func desktopFeatureBits(ready bool) uint32 {
 func peerDesktopUnavailable(bits uint32) bool {
 	return bits & featureDesktopPaused != 0
 }
+
+func desktopHandoffAllowed(localReady, peerPaused bool) bool {
+	return localReady && !peerPaused
+}
