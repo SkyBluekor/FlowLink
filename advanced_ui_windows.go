@@ -78,7 +78,7 @@ func showAdvancedSettings(){
 	if v,_,_:=proc(u,"RegisterClassExW").Call(ptr(&wc));v==0{
 		// ERROR_CLASS_ALREADY_EXISTS is harmless.
 	}
-	advancedHwnd,_,_=create.Call(0,cls,w("고급 입력 제어"),0x00CA0000,0x80000000,0x80000000,uintptr(scaled(440)),uintptr(scaled(350)),0,0,hinst,0)
+	advancedHwnd,_,_=create.Call(0,cls,w("고급 입력 제어"),0x00CA0000,0x80000000,0x80000000,uintptr(scaled(440)),uintptr(scaled(370)),0,0,hinst,0)
 	if advancedHwnd==0{return}
 	title:=advControl("STATIC","보안 화면 입력 공유",0,24,20,360,30,0)
 	send.Call(title,0x30,titleFont,1)
