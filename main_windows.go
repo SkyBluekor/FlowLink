@@ -815,7 +815,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 	if typ == wmMouseMove {
 		old := lastMouse
 		lastMouse = m.Pt
-		if connected.Load() && desktopHandoffAllowed(desktopReady.Load(),peerDesktopPaused.Load()) && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
+		if connected.Load() && desktopHandoffAllowed(localInputAvailable(),peerDesktopPaused.Load()) && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
 			r := screen()
 			right := side.Load() == 0
 			edge := (right && m.Pt.X >= r.R-1 && m.Pt.X >= old.X) || (!right && m.Pt.X <= r.L && m.Pt.X <= old.X)
@@ -995,8 +995,8 @@ func mouseData(p packet) uint32 {
 }
 func releaseRemote() {
 	if !desktopReady.Load() && !privilegedDesktopReady.Load() {
-		// Preserve held inputs for release-only cleanup when no authorized desktop agent is active.
-		// Do not inject any event into an inaccessible desktop.
+		// No authorized desktop is available; discard stale held state.
+		clear(remoteHeldKeys);clear(remoteHeldButtons);clear(failedKeyUps);clear(failedMouseUps)
 		remoteOn.Store(false)
 		remoteReturnGuard=returnGuard{}
 		remoteMoveFailureSince=time.Time{}
@@ -1363,9 +1363,12 @@ func uiTick() {
 			}
 		}
 	}
-	if connected.Load() && (!desktopReady.Load() || peerDesktopPaused.Load()) {
+	if connected.Load() && (!localInputAvailable() || peerDesktopPaused.Load()) {
 		s="연결 유지 · 보안 화면 대기"
-		d="보안 화면은 해당 PC에서 직접 조작하세요."
+		d="보안 화면 제어가 허용되지 않아 입력을 일시 정지했습니다."
+	} else if connected.Load()&&privilegedDesktopReady.Load() {
+		s="연결됨 · 승인된 보안 화면 제어 중"
+		d="고급 입력 제어가 활성화되어 있습니다."
 	}
 	if s != lastUI {
 		txt(statusBox, s)
