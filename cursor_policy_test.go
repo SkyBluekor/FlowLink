@@ -23,10 +23,12 @@ func TestPhysicalReturnEdge(t *testing.T) {
 func TestCursorPositionMatches(t *testing.T) {
 	for _,tc:=range []struct{x,y,tx,ty,tolerance int32; want bool}{
 		{100,200,100,200,0,true},
-		{101,199,100,200,1,true},
-		{102,200,100,200,1,false},
-		{100,202,100,200,1,false},
-		{99,201,100,200,1,true},
+		{101,199,100,200,2,true},
+		{102,200,100,200,2,true},
+		{100,202,100,200,2,true},
+		{99,201,100,200,2,true},
+		{103,200,100,200,2,false},
+		{100,203,100,200,2,false},
 	} {
 		if got:=cursorPositionMatches(tc.x,tc.y,tc.tx,tc.ty,tc.tolerance);got!=tc.want {
 			t.Fatalf("actual=(%d,%d) tolerance=%d got=%t want=%t",tc.x,tc.y,tc.tolerance,got,tc.want)
@@ -39,4 +41,16 @@ func TestCursorFailureExpired(t *testing.T) {
 	since:=now.Add(-cursorFailureTimeout+time.Millisecond)
 	if cursorFailureExpired(since,now) {t.Fatal("failure expired too early")}
 	if !cursorFailureExpired(now.Add(-cursorFailureTimeout),now) {t.Fatal("failure did not expire")}
+}
+
+func TestCursorConfirmationWindows(t *testing.T) {
+	if cursorMoveConfirmTimeout < 16*time.Millisecond {
+		t.Fatal("normal movement confirmation window is too short")
+	}
+	if cursorEnterConfirmTimeout < 64*time.Millisecond {
+		t.Fatal("receiver entry confirmation window is too short")
+	}
+	if cursorEnterConfirmTimeout <= cursorMoveConfirmTimeout {
+		t.Fatal("receiver entry should have a longer settling window")
+	}
 }
