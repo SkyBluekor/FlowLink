@@ -232,7 +232,7 @@ func validInput(p packet) bool {
 		return true
 	case "clip":
 		return len(p.S) <= maxClipboard
-	case "clipfiles":
+	case "clipfiles", "clipimage":
 		return validCopyID(p.S)
 	default:
 		return false
