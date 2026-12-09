@@ -11,11 +11,38 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 const maxFile int64 = 32 << 30
-const fileRate int64 = 8 << 20
+const fileRate int64 = 32 << 20
+const initialFileRate int64 = 8 << 20
+const minFileRate int64 = 2 << 20
+var fileRateLimit atomic.Int64
+
+func currentFileRate() int64 {
+	r:=fileRateLimit.Load()
+	if r<minFileRate||r>fileRate{return initialFileRate}
+	return r
+}
+func nextFileRate(rate int64, latency time.Duration, transferring bool) int64 {
+	if !transferring {return initialFileRate}
+	if latency<=0||latency>35*time.Millisecond {
+		rate/=2;if rate<minFileRate {rate=minFileRate};return rate
+	}
+	if latency<12*time.Millisecond {
+		rate+=2<<20;if rate>fileRate {rate=fileRate}
+	}
+	return rate
+}
+func updateFileRate(latency time.Duration) {
+	fileRateLimit.Store(nextFileRate(currentFileRate(),latency,activeFileTransfers.Load()>0))
+}
+func paceFileChunk(n int,start time.Time) {
+	rate:=currentFileRate()
+	if wait:=time.Duration(int64(n)*int64(time.Second)/rate)-time.Since(start);wait>0{time.Sleep(wait)}
+}
 
 func safeName(n string) bool {
 	if n == "" || len(n) > 240 || n == "." || n == ".." || strings.TrimRight(n, " .") != n || strings.ContainsAny(n, `<>:"/\|?*`) {
@@ -72,15 +99,15 @@ func sendFile(c net.Conn, r *bufio.Reader, path string, progress func(string)) e
 		return errors.New("노트북이 파일 수신을 준비하지 못했습니다.")
 	}
 	hash := sha256.New()
-	buf := make([]byte, 64<<10)
+	buf := make([]byte, 256<<10)
 	var total int64
-	start := time.Now()
-	last := start
+	last := time.Now()
 	for total < st.Size() {
 		n := int64(len(buf))
 		if rem := st.Size() - total; rem < n {
 			n = rem
 		}
+		start := time.Now()
 		got, e := io.ReadFull(f, buf[:n])
 		if e != nil {
 			return e
@@ -95,9 +122,7 @@ func sendFile(c net.Conn, r *bufio.Reader, path string, progress func(string)) e
 			return io.ErrShortWrite
 		}
 		total += int64(got)
-		if wait := time.Duration(total/fileRate)*time.Second + time.Duration(total%fileRate)*time.Second/time.Duration(fileRate) - time.Since(start); wait > 0 {
-			time.Sleep(wait)
-		}
+		paceFileChunk(got,start)
 		if time.Since(last) > 300*time.Millisecond {
 			progress(fmt.Sprintf("전송 중: %.1f / %.1f MiB", float64(total)/(1<<20), float64(st.Size())/(1<<20)))
 			last = time.Now()
@@ -143,7 +168,7 @@ func receiveFileExpected(c net.Conn, r *bufio.Reader, dir, expected string, size
 		return e
 	}
 	hash := sha256.New()
-	buf := make([]byte, 64<<10)
+	buf := make([]byte, 256<<10)
 	var total int64
 	last := time.Now()
 	for total < p.N {
