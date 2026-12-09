@@ -1153,7 +1153,7 @@ func activeApp() (string, bool) {
 	}
 	if cn=="#32768" || cn=="NotifyIconOverflowWindow" || cn=="TopLevelWindowForOverflowXamlIsland" {return name,false}
 	// A normal framed/maximized window is not a fullscreen game.
-	style,_,_:=proc(u,"GetWindowLongPtrW").Call(h,uintptr(uint32(0xffffffF0)))
+	style,_,_:=proc(u,"GetWindowLongPtrW").Call(h,uintptr(uint32(0xfffffff0)))
 	if style&0x00c00000!=0 {return name,false}
 	var wr rect
 	var mi struct {
@@ -1549,12 +1549,12 @@ func main() {
 	hinst, _, _ := proc(k, "GetModuleHandleW").Call(0)
 	cur, _, _ := proc(u, "LoadCursorW").Call(0, 32512)
 	cls := w("FlowLinkMainWindow")
-	appIcon, _, _ = proc(u, "LoadIconW").Call(hinst, 1)
-	if appIcon == 0 {
-		appIcon, _, _ = proc(u, "LoadIconW").Call(0, 32512)
-	}
+	appIcon=loadBrandIcon(hinst,false)
+	appSmallIcon=loadBrandIcon(hinst,true)
+	if appIcon==0 {appIcon,_,_=proc(u,"LoadIconW").Call(0,32512)}
+	if appSmallIcon==0 {appSmallIcon=appIcon}
 	taskbarCreated, _, _ = proc(u, "RegisterWindowMessageW").Call(w("TaskbarCreated"))
-	wc := wndClass{Icon: appIcon, SmallIcon: appIcon, WndProc: syscall.NewCallback(wnd), Instance: hinst, Cursor: cur, Background: 6, ClassName: cls}
+	wc := wndClass{Icon: appIcon, SmallIcon: appSmallIcon, WndProc: syscall.NewCallback(wnd), Instance: hinst, Cursor: cur, Background: 6, ClassName: cls}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	if v, _, _ := proc(u, "RegisterClassExW").Call(ptr(&wc)); v == 0 {
 		return
@@ -1563,6 +1563,8 @@ func main() {
 	if hwnd == 0 {
 		return
 	}
+	applyWindowIcons()
+	notifyUpdatedIcon()
 	initUI()
 	go diagnosticWriter()
 	go diagnosticWatchdog()
