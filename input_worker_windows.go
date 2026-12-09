@@ -35,6 +35,7 @@ func inputWorker() {
 		case <-inputInboxRemote.wake:
 		case <-cursorWatchdog.C:
 			refreshInputDesktop(true)
+			if peerDesktopPaused.Load() && remoteOn.Load() {releaseRemote()}
 			// A cursor move can fail while the sender has stopped emitting
 			// movement packets. Recover on time, not only on the next packet.
 			if !remoteMoveFailureSince.IsZero() {
@@ -63,7 +64,7 @@ func inputWorker() {
 					epoch = item.epoch
 				}
 				refreshInputDesktop(false)
-				if !desktopReady.Load() || batchDesktop!=desktopGeneration.Load() {
+				if !desktopHandoffAllowed(desktopReady.Load(),peerDesktopPaused.Load()) || batchDesktop!=desktopGeneration.Load() {
 					if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
 					continue
 				}
