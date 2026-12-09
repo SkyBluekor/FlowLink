@@ -187,8 +187,9 @@ func (m *Manager) Start()error{
 	}
 	return nil
 }
-func (m *Manager) Inject(r Request)(Response,error){
+func (m *Manager) Inject(r Request,allowedScopes uint32)(Response,error){
 	m.mu.RLock();defer m.mu.RUnlock()
+	r.AllowedScopes=allowedScopes
 	// The Default agent is checked first; it reports inactive on Winlogon.
 	for _,d:=range []string{"Default","Winlogon"}{
 		a:=m.agents[d];if a==nil{continue}
