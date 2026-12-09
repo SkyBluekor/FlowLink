@@ -16,6 +16,7 @@ var remoteReturnGuard returnGuard
 var remoteInjectionWarning atomic.Bool
 var remotePastePending atomic.Uint64
 var remotePasteSerial atomic.Uint64
+var peerClipboardFeatures atomic.Uint32
 
 // Only the receiver worker owns remote held keys/buttons and logical cursor.
 func inputWorker() {
@@ -78,7 +79,7 @@ func clearInjectionWarning() { remoteInjectionWarning.Store(false) }
 // The network goroutine can see a clipboard announcement before the UI has
 // installed the file list. Tag it so a remote paste never uses stale files.
 func markRemoteClipboard(p *packet) {
-	if p.T == "clipfiles" {
+	if p.T == "clipfiles" || p.T == "clipimage" {
 		p.ticket = remotePasteSerial.Add(1)
 		remotePastePending.Store(p.ticket)
 	} else {
