@@ -27,7 +27,7 @@ Use a trusted private LAN only. Allow TCP/UDP 47642 on the private network as ne
 
 ## Updates / 업데이트
 
-Existing ZIP installations: close FlowLink via the tray Full Exit command, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Upgrade-Installed.ps1` from this repository once (Go 1.23+ required). This builds and replaces only the installed executable, leaving shortcuts, DPAPI pairing and settings intact. For future releases click **업데이트 확인** in the installed app. The updater downloads only the official repository release EXE, verifies GitHub's SHA-256 asset digest, prompts before replacing, and attempts rollback if startup is not confirmed. Both PCs must be updated separately; synchronized updates are not yet implemented. Preview code and Windows runtime behavior require testing.
+Existing ZIP installations: close FlowLink via the tray Full Exit command, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Upgrade-Installed.ps1` from this repository once (published release or Go 1.23+ for local build). This builds and replaces only the installed executable, leaving shortcuts, DPAPI pairing and settings intact. For future releases click **업데이트 확인** in the installed app. The updater downloads only the official repository release EXE, verifies GitHub's SHA-256 asset digest, prompts before replacing, and attempts rollback if startup is not confirmed. Both PCs must be updated separately; synchronized updates are not yet implemented. Preview code and Windows runtime behavior require testing.
 
 ## Build / 개발
 
@@ -38,6 +38,10 @@ Go 1.23 or later; no third-party Go dependencies. On Windows x64:
 ```
 
 Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Windows resource object after changing the artwork, install Python Pillow and clang, then run `python make_icon.py`, `clang --target=x86_64-w64-windows-gnu -x assembler -c icon.s.tmp -o icon_windows_amd64.syso`, and `python fix_icon_coff.py`. The committed `.syso` is used by normal builds.
+
+## Freeze diagnostics / 멈춤 진단
+
+Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA%\FlowLink\diagnostics.log` and `diagnostics.log.1` (approximately 4 MiB each). A background watchdog samples every second and records periodic snapshots every five seconds, and faster during detected stalls. The tray menu includes **멈춤 진단 기록** and **진단 로그 폴더**. Provide both PCs' logs after a freeze. Snapshots contain aggregate input counters, queue depth, control state, RTT, UI/clipboard/transport/receiver work duration, cursor failures, active file transfer count, CPU load and available RAM; they do not record keystroke values, coordinates, clipboard contents, file names or pairing codes. Movement coalescing means queued/sent/processed counts are not directly comparable packet-for-packet. A full process or OS hang may prevent recording until recovery. GPU utilization is not sampled.
 
 ## Current limitations / 알려진 제한
 
