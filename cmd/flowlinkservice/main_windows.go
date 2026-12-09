@@ -58,6 +58,7 @@ var resultCode uint32
 var serviceMainCallback=syscall.NewCallback(serviceMain)
 var handlerCallback=syscall.NewCallback(handler)
 
+func consentMessage(s string,flags uintptr){syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0,uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(s))),uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr("FlowLink"))),flags)}
 func agentManagerReady()(bool,int){if agentManager==nil{return false,0};return agentManager.Ready()}
 func publishLocked(s status) bool {
 	current=s
@@ -140,6 +141,15 @@ func serviceMain(argc uint32,argv uintptr) uintptr {
 	return 0
 }
 func main() {
+	if len(os.Args)==4&&os.Args[1]=="--consent"{
+		if !secureinput.ConfirmConsent(os.Args[2],os.Args[3]){return}
+		if err:=secureinput.SetConsent(os.Args[2],os.Args[3]);err!=nil{
+			consentMessage("권한 설정을 저장하지 못했습니다.\\n"+err.Error(),0x10)
+			os.Exit(1)
+		}
+		consentMessage("FlowLink 고급 입력 권한이 변경되었습니다.",0x40)
+		return
+	}
 	if len(os.Args)==4&&os.Args[1]=="--desktop-agent"{
 		runtime.LockOSThread()
 		if err:=secureinput.RunAgent(os.Args[3],os.Args[2]);err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent:",err);os.Exit(1)}
