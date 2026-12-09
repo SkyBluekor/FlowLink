@@ -26,6 +26,9 @@ const maxUpdateBytes = 32 << 20
 
 var updateBusy atomic.Bool
 var updateButton uintptr
+var availableVersion atomic.Value
+var peerVersion atomic.Value
+var lastUpdateLabel string
 type updateResult struct { p *preparedUpdate; err error }
 var updateSlot = make(chan updateResult, 1)
 
@@ -59,22 +62,54 @@ func fetchUpdate(url string) (*http.Response,error) {
 	req,e:=http.NewRequest("GET",url,nil)
 	if e!=nil{return nil,e}
 	req.Header.Set("User-Agent","FlowLink/"+appVersion)
+	if url==releaseEndpoint {req.Header.Set("Cache-Control","no-cache");req.Header.Set("Pragma","no-cache")}
 	resp,e:=updateClient.Do(req)
 	if e!=nil{return nil,e}
 	if resp.StatusCode!=http.StatusOK{resp.Body.Close();return nil,fmt.Errorf("GitHub HTTP %d",resp.StatusCode)}
 	return resp,nil
+}
+func latestRelease() (releaseInfo,error) {
+	var info releaseInfo
+	resp,e:=fetchUpdate(releaseEndpoint)
+	if e!=nil{return info,e}
+	defer resp.Body.Close()
+	e=json.NewDecoder(io.LimitReader(resp.Body,1<<20)).Decode(&info)
+	return info,e
+}
+func recordAvailableVersion(info releaseInfo) {
+	v:=strings.TrimPrefix(info.Tag,"v")
+	if newer,e:=isNewerVersion(v,appVersion);e==nil&&newer&&!info.Draft&&!info.Prerelease {availableVersion.Store(v)} else {availableVersion.Store("")}
+}
+func backgroundVersionCheck() {
+	t:=time.NewTimer(3*time.Second)
+	defer t.Stop()
+	for {
+		<-t.C
+		if !updateBusy.Load(){if info,e:=latestRelease();e==nil{recordAvailableVersion(info)}}
+		t.Reset(6*time.Hour)
+	}
+}
+func updateButtonState() {
+	label:="업데이트 확인"
+	if updateBusy.Load(){label="확인·다운로드 중"} else if v,_:=availableVersion.Load().(string);v!=""{label="v"+v+" 업데이트"}
+	if label!=lastUpdateLabel {
+		lastUpdateLabel=label
+		buttonNames[idUpdate]=label
+		proc(u,"InvalidateRect").Call(updateButton,0,1)
+	}
+}
+func notePeerVersion(v string) {
+	if len(v)>32 {return}
+	if _,e:=parseVersion(v);e==nil{peerVersion.Store(v)}
 }
 func downloadUpdate() (*preparedUpdate,error) {
 	target,e:=os.Executable()
 	if e!=nil{return nil,e}
 	installed:=filepath.Join(os.Getenv("LOCALAPPDATA"),"FlowLink","FlowLink.exe")
 	if !strings.EqualFold(filepath.Clean(target),filepath.Clean(installed)){return nil,errors.New("installed FlowLink must be running")}
-	resp,e:=fetchUpdate(releaseEndpoint)
+	info,e:=latestRelease()
 	if e!=nil{return nil,e}
-	var info releaseInfo
-	e=json.NewDecoder(io.LimitReader(resp.Body,1<<20)).Decode(&info)
-	resp.Body.Close()
-	if e!=nil{return nil,e}
+	recordAvailableVersion(info)
 	version:=strings.TrimPrefix(info.Tag,"v")
 	newer,e:=isNewerVersion(version,appVersion)
 	if e!=nil{return nil,e}
