@@ -17,6 +17,14 @@ function Wait-State([string]$wanted) {
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Expected $wanted; got $state"
 }
+$probe = (Get-Item -LiteralPath (Join-Path (Get-Location) 'FlowLinkServiceStatus.exe')).FullName
+function Assert-Probe([string]$wanted) {
+    $actual = (& $probe | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $actual -ne $wanted) {
+        throw "Service status probe expected $wanted; got $actual"
+    }
+}
+Assert-Probe 'unavailable'
 $created = $false
 try {
     # Low-privilege account, demand start, isolated temporary runner only.
@@ -26,16 +34,20 @@ try {
     & sc.exe start $name
     if ($LASTEXITCODE -ne 0) { throw 'SCM start failed' }
     Wait-State 'Running'
+    Assert-Probe 'running'
     & sc.exe stop $name
     if ($LASTEXITCODE -ne 0) { throw 'SCM stop failed' }
     Wait-State 'Stopped'
+    Assert-Probe 'stopped'
     & sc.exe start $name
     if ($LASTEXITCODE -ne 0) { throw 'SCM restart failed' }
     Wait-State 'Running'
+    Assert-Probe 'running'
     & sc.exe stop $name
     if ($LASTEXITCODE -ne 0) { throw 'SCM second stop failed' }
     Wait-State 'Stopped'
-    Write-Host 'Preview service lifecycle start/stop/restart passed.'
+    Assert-Probe 'stopped'
+    Write-Host 'Preview service lifecycle and status probe passed.'
 } finally {
     if ($created) {
         $svc = Get-Service -Name $name -ErrorAction SilentlyContinue
