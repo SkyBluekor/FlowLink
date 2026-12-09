@@ -14,6 +14,7 @@ import (
 	"unsafe"
 	"flowlink/internal/servicestate"
 	"flowlink/internal/servicestatus"
+	"flowlink/internal/secureinput"
 )
 
 const (
@@ -43,6 +44,10 @@ var register=adv.NewProc("RegisterServiceCtrlHandlerExW")
 var report=adv.NewProc("SetServiceStatus")
 var dispatcher=adv.NewProc("StartServiceCtrlDispatcherW")
 var host servicestate.Runtime
+var agentManager *secureinput.Manager
+var restartAgents=make(chan struct{},1)
+var restartPipe=make(chan struct{},1)
+var getActiveSession=syscall.NewLazyDLL("kernel32.dll").NewProc("WTSGetActiveConsoleSessionId")
 var stop=make(chan struct{})
 var stopOnce sync.Once
 var statusMu sync.Mutex
@@ -52,6 +57,7 @@ var resultCode uint32
 var serviceMainCallback=syscall.NewCallback(serviceMain)
 var handlerCallback=syscall.NewCallback(handler)
 
+func agentManagerReady()(bool,int){if agentManager==nil{return false,0};return agentManager.Ready()}
 func publishLocked(s status) bool {
 	current=s
 	ok,_,_:=report.Call(handle,uintptr(unsafe.Pointer(&current)))
@@ -72,6 +78,8 @@ func handler(control,event uint32,data,context uintptr) uintptr {
 		// Conservative: revoke on any session transition, including lock,
 		// logoff and session switching. No automatic grant renewal.
 		host.Invalidate()
+		select{case restartAgents<-struct{}{}:default:}
+		select{case restartPipe<-struct{}{}:default:}
 	case controlInterrogate:
 		statusMu.Lock()
 		publishLocked(current)
@@ -100,6 +108,29 @@ func serviceMain(argc uint32,argv uintptr) uintptr {
 		return 0
 	}
 	statusMu.Unlock()
+	exe,_:=os.Executable()
+	session,_,_:=getActiveSession.Call()
+	agentManager=secureinput.NewManager(exe,uint32(session))
+	if err:=agentManager.Start();err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agents unavailable:",err)}
+	go secureinput.ServeInput(agentManager,&host,exe,stop,restartPipe)
+	go func(){
+		t:=time.NewTicker(5*time.Second);defer t.Stop()
+		for{
+			select{
+			case <-stop:
+				agentManager.Close();return
+			case <-restartAgents:
+				session,_,_:=getActiveSession.Call()
+				if err:=agentManager.Restart(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent restart failed:",err)}
+			case <-t.C:
+				_,count:=agentManagerReady()
+				if count==0{
+					session,_,_:=getActiveSession.Call()
+					if err:=agentManager.Restart(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent retry failed:",err)}
+				}
+			}
+		}
+	}()
 	<-stop
 	host.Stop()
 	statusMu.Lock()
@@ -108,6 +139,10 @@ func serviceMain(argc uint32,argv uintptr) uintptr {
 	return 0
 }
 func main() {
+	if len(os.Args)==4&&os.Args[1]=="--desktop-agent"{
+		if err:=secureinput.RunAgent(os.Args[3],os.Args[2]);err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent:",err);os.Exit(1)}
+		return
+	}
 	runtime.LockOSThread()
 	name,_:=syscall.UTF16PtrFromString(serviceName)
 	table:=[2]entry{{Name:name,Main:serviceMainCallback},{}}
