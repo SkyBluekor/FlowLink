@@ -1,0 +1,34 @@
+=== RUN   TestBatchFolderAndMultipleFiles
+--- PASS: TestBatchFolderAndMultipleFiles (0.01s)
+=== RUN   TestBatchRejectTraversal
+--- PASS: TestBatchRejectTraversal (0.00s)
+=== RUN   TestBatchFailureIsReported
+--- PASS: TestBatchFailureIsReported (0.00s)
+=== RUN   TestDiscoveryFingerprint
+--- PASS: TestDiscoveryFingerprint (0.14s)
+=== RUN   TestFile
+--- PASS: TestFile (0.01s)
+=== RUN   TestNames
+--- PASS: TestNames (0.00s)
+=== RUN   TestRefusalReason
+--- PASS: TestRefusalReason (0.00s)
+=== RUN   TestIncomingInputOrderAndEpoch
+--- PASS: TestIncomingInputOrderAndEpoch (0.00s)
+=== RUN   TestIncomingQueueDoesNotDropClicks
+--- PASS: TestIncomingQueueDoesNotDropClicks (0.00s)
+=== RUN   TestReturnGuard
+--- PASS: TestReturnGuard (0.00s)
+=== RUN   TestStaleReturn
+--- PASS: TestStaleReturn (0.00s)
+=== RUN   TestPair
+--- PASS: TestPair (0.01s)
+=== RUN   TestQueue
+--- PASS: TestQueue (0.00s)
+=== RUN   TestReject
+--- PASS: TestReject (0.00s)
+=== RUN   TestBadAuth
+--- PASS: TestBadAuth (0.01s)
+=== RUN   TestPruneReleased
+--- PASS: TestPruneReleased (0.00s)
+PASS
+ok  	flowlink	1.211s

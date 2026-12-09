@@ -1,0 +1,46 @@
+<div align="center">
+  <img src="assets/FlowLink-icon.png" alt="FlowLink icon" width="144">
+  <h1>FlowLink</h1>
+  <p>Seamless control across Windows PCs.</p>
+  <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
+</div>
+
+> Development preview 0.2.1 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
+
+## Features / 주요 기능
+
+- Screen-edge mouse and keyboard sharing from one primary PC to another.
+- Bidirectional text and file/folder clipboard sharing (Ctrl+C / Ctrl+V).
+- Game-aware boundary protection, configurable exceptions and emergency return (Ctrl+Alt+F12).
+- TLS 1.3, pinned certificate fingerprint, per-device pairing and DPAPI-protected local settings.
+- Tray mode, startup on login, saved pairing and reconnection.
+- Separate input and file channels; diagnostic logs without clipboard or keystroke content.
+
+## Getting started / 설치
+
+1. Disable PowerToys Mouse Without Borders on both PCs.
+2. Build the app or download the Windows ZIP from a published release when available. Extract the entire archive, then run `Install.cmd` on both PCs.
+3. On the receiving PC, start receiving and copy its pairing code. Enter it on the primary PC and connect. Choose the receiving PC's screen position.
+4. Keep the code private. Minimize or close to the tray; use Full Exit to shut down.
+
+Use a trusted private LAN only. Allow TCP/UDP 47642 on the private network as needed. Never expose the listener to the internet. See [the Korean user guide](README.txt) for detailed instructions and limitations.
+
+## Build / 개발
+
+Go 1.23 or later; no third-party Go dependencies. On Windows x64:
+
+```powershell
+.\Build.cmd
+```
+
+Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Windows resource object after changing the artwork, install Python Pillow and clang, then run `python make_icon.py`, `clang --target=x86_64-w64-windows-gnu -x assembler -c icon.s.tmp -o icon_windows_amd64.syso`, and `python fix_icon_coff.py`. The committed `.syso` is used by normal builds.
+
+## Current limitations / 알려진 제한
+
+- One physical input source; text and file clipboard sharing is bidirectional.
+- Image/rich-text clipboard, drag-and-drop, transfer resume and in-app updater are not yet implemented.
+- File limit: 32 GiB each, 64 GiB per batch, 10,000 entries; rate cap 8 MiB/s.
+- Unsigned preview; comparative performance and Windows runtime stability require real-device verification.
+- This repository does not include personal pairing credentials or local runtime settings.
+
+Report bugs with sanitized diagnostic logs. Never post pairing codes, secrets or personal clipboard content. For security reports, use a private channel if available.

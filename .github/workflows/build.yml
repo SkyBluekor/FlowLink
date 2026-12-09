@@ -1,0 +1,35 @@
+name: Windows build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test -race ./...
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+      - run: cmd /c Build.cmd
+      - shell: pwsh
+        run: |
+          Compress-Archive -Path FlowLink.exe,Install.cmd,Install.ps1,Uninstall.cmd,Uninstall.ps1,README.txt,FlowLink-icon.png -DestinationPath FlowLink-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlowLink-Windows-x64
+          path: FlowLink-Windows-x64.zip

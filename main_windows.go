@@ -1,0 +1,1564 @@
+//go:build windows && amd64
+
+package main
+
+import (
+	"bufio"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+var u = syscall.NewLazyDLL("user32.dll")
+var k = syscall.NewLazyDLL("kernel32.dll")
+var g = syscall.NewLazyDLL("gdi32.dll")
+
+func proc(d *syscall.LazyDLL, n string) *syscall.LazyProc { return d.NewProc(n) }
+
+var create = proc(u, "CreateWindowExW")
+var def = proc(u, "DefWindowProcW")
+var send = proc(u, "SendMessageW")
+var setText = proc(u, "SetWindowTextW")
+var getText = proc(u, "GetWindowTextW")
+var getLen = proc(u, "GetWindowTextLengthW")
+var post = proc(u, "PostMessageW")
+var metrics = proc(u, "GetSystemMetrics")
+var getCursor = proc(u, "GetCursorPos")
+var asyncKey = proc(u, "GetAsyncKeyState")
+var setCursor = proc(u, "SetCursorPos")
+var setHook = proc(u, "SetWindowsHookExW")
+var nextHook = proc(u, "CallNextHookEx")
+var unhook = proc(u, "UnhookWindowsHookEx")
+var sendInput = proc(u, "SendInput")
+var foreground = proc(u, "GetForegroundWindow")
+var windowPID = proc(u, "GetWindowThreadProcessId")
+var openProcess = proc(k, "OpenProcess")
+var closeHandle = proc(k, "CloseHandle")
+var queryImage = proc(k, "QueryFullProcessImageNameW")
+var getRect = proc(u, "GetWindowRect")
+var monitorFrom = proc(u, "MonitorFromWindow")
+var monitorInfo = proc(u, "GetMonitorInfoW")
+var clipRect = proc(u, "GetClipCursor")
+var clipSeq = proc(u, "GetClipboardSequenceNumber")
+var openClip = proc(u, "OpenClipboard")
+var closeClip = proc(u, "CloseClipboard")
+var getClip = proc(u, "GetClipboardData")
+var emptyClip = proc(u, "EmptyClipboard")
+var setClip = proc(u, "SetClipboardData")
+var globalLock = proc(k, "GlobalLock")
+var globalUnlock = proc(k, "GlobalUnlock")
+var globalSize = proc(k, "GlobalSize")
+var globalAlloc = proc(k, "GlobalAlloc")
+var globalFree = proc(k, "GlobalFree")
+
+func w(s string) uintptr      { p, _ := syscall.UTF16PtrFromString(s); return uintptr(unsafe.Pointer(p)) }
+func ptr[T any](p *T) uintptr { return uintptr(unsafe.Pointer(p)) }
+func txt(h uintptr, s string) { setText.Call(h, w(s)) }
+func readText(h uintptr) string {
+	n, _, _ := getLen.Call(h)
+	if n > 65535 {
+		n = 65535
+	}
+	b := make([]uint16, n+1)
+	getText.Call(h, ptr(&b[0]), n+1)
+	return syscall.UTF16ToString(b)
+}
+
+type point struct{ X, Y int32 }
+type rect struct{ L, T, R, B int32 }
+
+func (r rect) width() int32  { return r.R - r.L }
+func (r rect) height() int32 { return r.B - r.T }
+func screen() rect {
+	a, _, _ := metrics.Call(76)
+	b, _, _ := metrics.Call(77)
+	c, _, _ := metrics.Call(78)
+	d, _, _ := metrics.Call(79)
+	return rect{int32(a), int32(b), int32(a) + int32(c), int32(b) + int32(d)}
+}
+func cursor() point         { var p point; getCursor.Call(ptr(&p)); return p }
+func moveCursor(x, y int32) { setCursor.Call(uintptr(x), uintptr(y)) }
+
+const (
+	wmDestroy   = 2
+	wmClose     = 0x10
+	wmCommand   = 0x111
+	wmTimer     = 0x113
+	wmApp       = 0x8000
+	wmMouseMove = 0x200
+	idReceive   = 101
+	idConnect   = 102
+	idStop      = 103
+	idCopy      = 104
+	idSide      = 105
+	idMode      = 106
+	idClip      = 107
+	idMin       = 108
+	idCode      = 109
+	idAddr      = 110
+	idRefresh   = 111
+	idFile      = 112
+	idAllowFile = 113
+	idRecover   = 114
+)
+
+var hwnd, codeBox, statusBox, detailBox, sideBox, modeBox, clipBox, gameBox, addrBox, btnReceive, btnConnect, btnStop uintptr
+var font uintptr
+var fileBox, allowFileBox uintptr
+var allowFiles, fileBusy atomic.Bool
+var fileMu sync.Mutex
+var fileStatus = "파일 복사: 연결 후 탐색기에서 Ctrl+C / Ctrl+V"
+var cachedForeground uintptr
+var scale = 96
+
+func scaled(v int) int      { return v * scale / 96 }
+func fileSay(s string)      { fileMu.Lock(); fileStatus = s; fileMu.Unlock() }
+func getFileStatus() string { fileMu.Lock(); defer fileMu.Unlock(); return fileStatus }
+
+var mh, kh uintptr
+var connected atomic.Bool
+var active atomic.Bool
+var blocked atomic.Bool
+var enabledClip atomic.Bool
+var role atomic.Int32
+var side atomic.Int32
+var mode atomic.Int32
+var rtt atomic.Int64
+var lastPeer atomic.Int64
+var q eventQueue
+var sessionMu sync.Mutex
+var cancelSession chan struct{}
+var liveConn net.Conn
+var liveListener net.Listener
+var generation atomic.Uint64
+var statusMu sync.Mutex
+var status = "연결되지 않음"
+var detail = ""
+var generatedCode string
+var currentCode string
+var pendingClip = make(chan string, 1)
+var anchor point
+var lastMouse point
+var lastHookMove time.Time
+var lastPollCursor point
+var hookRecoveries int
+var missedHookSamples int
+var edgeNote string
+var lastEdgeDiagnostic string
+
+func noteEdge(s string) {
+	edgeNote = s
+	if lastEdgeDiagnostic != s {
+		lastEdgeDiagnostic = s
+		diagnostic("controller edge: " + s)
+	}
+}
+
+var anchorSet bool
+var controlSerial, activeToken, remoteToken int64
+var failedKeyUps = map[uint32]packet{}
+var failedMouseUps = map[uint32]packet{}
+var lastReleaseRetry time.Time
+var cooldown time.Time
+var keys = map[uint32]bool{}
+var buttons = map[uint32]bool{}
+var suppressed = map[uint32]bool{}
+var suppressedMouse = map[uint32]bool{}
+var remoteOn atomic.Bool
+var remoteSide uint32
+var remoteLast point
+var remoteHeldKeys = map[uint32]packet{}
+var remoteHeldButtons = map[uint32]packet{}
+var lastClipSeq uintptr
+var ignoreClip string
+var customGames atomic.Value
+var clipboardOut = make(chan packet, 1)
+
+func say(s string)      { statusMu.Lock(); status = s; statusMu.Unlock() }
+func describe(s string) { statusMu.Lock(); detail = s; statusMu.Unlock() }
+func getStatus() (string, string, string) {
+	statusMu.Lock()
+	defer statusMu.Unlock()
+	return status, detail, generatedCode
+}
+func setCode(s string) { statusMu.Lock(); generatedCode = s; statusMu.Unlock() }
+func add(class, label string, style uint32, x, y, width, height int, id int) uintptr {
+	h, _, _ := create.Call(0, w(class), w(label), uintptr(style|0x50000000), uintptr(scaled(x)), uintptr(scaled(y)), uintptr(scaled(width)), uintptr(scaled(height)), hwnd, uintptr(id), 0, 0)
+	if font != 0 {
+		send.Call(h, 0x30, font, 1)
+	}
+	return h
+}
+func cbAdd(h uintptr, s string)  { send.Call(h, 0x143, 0, w(s)) }
+func cbSelect(h uintptr, i int)  { send.Call(h, 0x14e, uintptr(i), 0) }
+func cbGet(h uintptr) int32      { r, _, _ := send.Call(h, 0x147, 0, 0); return int32(r) }
+func initUI()                    { initModernUI() }
+func int32ToUint(i int32) uint32 { return uint32(i) }
+func startSession(r int32) (chan struct{}, uint64) {
+	stopSession()
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	ch := make(chan struct{})
+	cancelSession = ch
+	gen := generation.Add(1)
+	role.Store(r)
+	q.reset()
+	return ch, gen
+}
+func stopSession() {
+	clipboardReset()
+	generation.Add(1)
+	sessionMu.Lock()
+	if cancelSession != nil {
+		close(cancelSession)
+		cancelSession = nil
+	}
+	if liveConn != nil {
+		liveConn.Close()
+		liveConn = nil
+	}
+	if liveListener != nil {
+		liveListener.Close()
+		liveListener = nil
+	}
+	sessionMu.Unlock()
+	connected.Store(false)
+	linkEpoch.Add(1)
+	inputInboxRemote.signal()
+	localReturn(false)
+	role.Store(0)
+	q.reset()
+	remoteMu.Lock()
+	remoteQueue = nil
+	remotePosted = false
+	remoteMu.Unlock()
+	remotePastePending.Store(0)
+	clear(keys)
+	clear(buttons)
+	setCode("")
+	say("연결되지 않음")
+	describe("")
+}
+func still(gen uint64) bool { return generation.Load() == gen }
+func canceled(ch chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+func assignConn(c net.Conn, gen uint64) bool {
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	if !still(gen) {
+		c.Close()
+		return false
+	}
+	liveConn = c
+	return true
+}
+func receiver(ip string) {
+	if parsed := net.ParseIP(strings.TrimSpace(ip)); parsed == nil || parsed.To4() == nil || parsed.IsUnspecified() || parsed.IsLoopback() {
+		ip = localAddress()
+	}
+	cert, pin, secret, e := receiverIdentity()
+	if e != nil {
+		say("인증 정보 준비 실패")
+		return
+	}
+	cfg.Role = 2
+	cfg.Code = ""
+	saveConfig()
+	ch, gen := startSession(2)
+	go func() {
+		var ln net.Listener
+		var e error
+		for !canceled(ch) {
+			ln, e = net.Listen("tcp4", ":"+port)
+			if e == nil {
+				break
+			}
+			if still(gen) {
+				say("수신 시작 재시도 · " + e.Error())
+			}
+			select {
+			case <-ch:
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+		if ln == nil {
+			return
+		}
+		sessionMu.Lock()
+		if !still(gen) {
+			sessionMu.Unlock()
+			ln.Close()
+			return
+		}
+		liveListener = ln
+		sessionMu.Unlock()
+		defer ln.Close()
+		go discoveryServer(pin, ch)
+		setCode((pairing{net.JoinHostPort(ip, port), pin, secret}).String())
+		say("연결 대기 중 · 코드 복사 후 데스크톱에 입력")
+		var inputBusy atomic.Bool
+		var channelBusy [4]atomic.Bool
+		slots := make(chan struct{}, 8)
+		for !canceled(ch) {
+			raw, e := ln.Accept()
+			if e != nil {
+				return
+			}
+			select {
+			case slots <- struct{}{}:
+			default:
+				raw.Close()
+				continue
+			}
+			go func(raw net.Conn) {
+				defer func() { <-slots }()
+				defer raw.Close()
+				if tc, ok := raw.(*net.TCPConn); ok {
+					tc.SetNoDelay(true)
+				}
+				c := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})
+				stopWatch := watchCancel(c, ch)
+				defer stopWatch()
+				r, kind, e := authServerKind(c, secret)
+				if e != nil || !still(gen) {
+					return
+				}
+				if kind != 0 {
+					if kind < 2 || !connected.Load() || !channelBusy[kind].CompareAndSwap(false, true) {
+						return
+					}
+					defer channelBusy[kind].Store(false)
+					sessionMu.Lock()
+					linkDone := fileLinkDone
+					sessionMu.Unlock()
+					if linkDone == nil || canceledRO(linkDone) {
+						return
+					}
+					if kind == 2 {
+						batchReceiver(c, r, linkDone, gen, cacheBase(), fileResults, fileSay)
+					} else {
+						batchSender(c, r, linkDone, gen, fileJobs, fileSay)
+					}
+					return
+				}
+				if !inputBusy.CompareAndSwap(false, true) {
+					return
+				}
+				defer inputBusy.Store(false)
+				if !assignConn(c, gen) {
+					return
+				}
+				runLink(c, r, ch, gen, 2, pairing{})
+				if still(gen) {
+					say("연결 끊김 · 자동 재연결 대기 중")
+				}
+			}(raw)
+		}
+	}()
+}
+func controller(s string) {
+	p, e := parsePair(s)
+	if e != nil {
+		say("연결 코드가 올바르지 않습니다.")
+		return
+	}
+	cfg.Role = 1
+	cfg.Code = p.String()
+	saveConfig()
+	ch, gen := startSession(1)
+	go func() {
+		for !canceled(ch) {
+			say("노트북 연결 시도 중…")
+			c, r, e := dial(p)
+			if e != nil && !canceled(ch) {
+				if addr := discoverPeer(p.Pin); addr != "" && addr != p.Addr {
+					p.Addr = addr
+					c, r, e = dial(p)
+				}
+			}
+			if e == nil {
+				if !assignConn(c, gen) {
+					return
+				}
+				runLink(c, r, ch, gen, 1, p)
+			} else if still(gen) {
+				say("연결 실패 · 2초 후 재시도")
+				describe(e.Error())
+			}
+			select {
+			case <-ch:
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+}
+
+func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32, peer pairing) {
+	defer c.Close()
+	if !still(gen) {
+		return
+	}
+	q.reset()
+	for {
+		select {
+		case <-clipboardOut:
+			continue
+		default:
+		}
+		break
+	}
+	lastPeer.Store(time.Now().UnixNano())
+	rtt.Store(0)
+	say("연결됨 · TLS 암호화")
+	describe("")
+	done := make(chan struct{})
+	sessionMu.Lock()
+	if !still(gen) {
+		sessionMu.Unlock()
+		return
+	}
+	fileLinkDone = done
+	sessionMu.Unlock()
+	epoch := linkEpoch.Add(1)
+	connected.Store(true)
+	inputInboxRemote.signal()
+	diagnostic(fmt.Sprintf("link connected role=%d epoch=%d", rl, epoch))
+	if rl == 1 {
+		go fileChannelLoop(peer, 2, done, gen)
+		go fileChannelLoop(peer, 3, done, gen)
+	}
+	var once sync.Once
+	end := func() { once.Do(func() { close(done); c.Close() }) }
+	defer func() {
+		end()
+		if still(gen) {
+			connected.Store(false)
+			inputInboxRemote.signal()
+			diagnostic(fmt.Sprintf("link disconnected role=%d epoch=%d", rl, epoch))
+			post.Call(hwnd, wmApp+1, 0, 0)
+		}
+	}()
+	go func() {
+		defer end()
+		for {
+			_ = c.SetReadDeadline(time.Now().Add(4 * time.Second))
+			p, e := readPacket(r)
+			if e != nil || !validInput(p) || !still(gen) {
+				if e != nil {
+					diagnostic("input transport read failed")
+				} else {
+					diagnostic("input transport invalid or superseded")
+				}
+				return
+			}
+			lastPeer.Store(time.Now().UnixNano())
+			switch p.T {
+			case "ping":
+				if !q.push(packet{T: "pong", N: p.N}) {
+					return
+				}
+			case "pong":
+				rtt.Store(time.Now().UnixNano() - p.N)
+			case "clip", "clipfiles":
+				if enabledClip.Load() {
+					p.epoch = epoch
+					markRemoteClipboard(&p)
+					if !enqueueRemote(p) {
+						diagnostic("clipboard UI queue overflow")
+						return
+					}
+				}
+			case "return":
+				if rl == 1 {
+					post.Call(hwnd, wmApp+2, uintptr(p.Y), uintptr(p.N))
+				}
+			default:
+				if rl == 2 {
+					if !inputInboxRemote.push(epoch, p) {
+						diagnostic("receiver input queue overflow")
+						return
+					}
+				}
+			}
+		}
+	}()
+	tick := time.NewTicker(4 * time.Millisecond)
+	defer tick.Stop()
+	ping := time.NewTicker(400 * time.Millisecond)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ch:
+			return
+		case <-done:
+			return
+		case <-ping.C:
+			if e := writePacket(c, packet{T: "ping", N: time.Now().UnixNano()}); e != nil {
+				return
+			}
+		case <-tick.C:
+			items, overflow := q.drain()
+			if overflow {
+				return
+			}
+			for _, p := range items {
+				if e := writePacket(c, p); e != nil {
+					return
+				}
+			}
+			if len(items) == 0 {
+				select {
+				case p := <-clipboardOut:
+					if e := writePacket(c, p); e != nil {
+						return
+					}
+				default:
+				}
+			}
+		}
+	}
+}
+
+var remoteMu sync.Mutex
+var remoteQueue []packet
+var remotePosted bool
+
+func enqueueRemote(p packet) bool {
+	remoteMu.Lock()
+	defer remoteMu.Unlock()
+	if len(remoteQueue) > 512 {
+		return false
+	}
+	remoteQueue = append(remoteQueue, p)
+	if !remotePosted {
+		remotePosted = true
+		post.Call(hwnd, wmApp+3, 0, 0)
+	}
+	return true
+}
+func drainRemote() {
+	remoteMu.Lock()
+	items := remoteQueue
+	remoteQueue = nil
+	remotePosted = false
+	remoteMu.Unlock()
+	if !connected.Load() {
+		return
+	}
+	for _, p := range items {
+		if p.epoch != linkEpoch.Load() {
+			continue
+		}
+		if p.T == "clip" || p.T == "clipfiles" {
+			if enabledClip.Load() {
+				clipboardPoll()
+				acceptClipboard(p)
+			}
+		}
+	}
+}
+func queue(p packet) bool {
+	if !connected.Load() {
+		return false
+	}
+	if !q.push(p) {
+		connected.Store(false)
+		inputInboxRemote.signal()
+		diagnostic("outgoing input queue overflow")
+		post.Call(hwnd, wmApp+1, 0, 0)
+		return false
+	}
+	return true
+}
+func localReturn(notify bool) {
+	if active.Swap(false) {
+		anchorSet = false
+		if notify {
+			queue(packet{T: "leave"})
+		}
+		r := screen()
+		x := r.R - 12
+		if side.Load() == 1 {
+			x = r.L + 12
+		}
+		moveCursor(x, clamp(anchor.Y, r.T, r.B-1))
+		lastMouse = cursor()
+		cooldown = time.Now().Add(450 * time.Millisecond)
+	}
+}
+func returnAt(y int32, token int64) {
+	if !active.Load() || !matchingReturn(activeToken, token) {
+		return
+	}
+	diagnostic("controller received edge return")
+	localReturn(false)
+	r := screen()
+	x := r.R - 12
+	if side.Load() == 1 {
+		x = r.L + 12
+	}
+	moveCursor(x, r.T+clamp(y, 0, 10000)*(r.height()-1)/10000)
+	lastMouse = cursor()
+}
+
+type mouseHook struct {
+	Pt                point
+	Data, Flags, Time uint32
+	Extra             uintptr
+}
+type keyHook struct {
+	VK, Scan, Flags, Time uint32
+	Extra                 uintptr
+}
+
+func pass(h uintptr, n int, w, l uintptr) uintptr {
+	v, _, _ := nextHook.Call(h, uintptr(n), w, l)
+	return v
+}
+
+// Clear stale local press bookkeeping from actual Windows key state.
+// Never use this on remotely suppressed inputs, which Windows may not register.
+func physicallyDown(vk uint32) bool {
+	v, _, _ := asyncKey.Call(uintptr(vk))
+	return v&0x8000 != 0
+}
+func localHeld() bool {
+	pruneReleased(keys, physicallyDown)
+	for b := range buttons {
+		vk := map[uint32]uint32{1: 1, 2: 2, 3: 4, 11: 5, 12: 6}[b]
+		if vk == 0 || !physicallyDown(vk) {
+			delete(buttons, b)
+		}
+	}
+	// Also check keys pressed before the session began (including Alt/Ctrl).
+	for _, vk := range []uint32{1, 2, 4, 5, 6, 0x10, 0x11, 0x12, 0x5b, 0x5c} {
+		if physicallyDown(vk) {
+			return true
+		}
+	}
+	return len(keys) > 0 || len(buttons) > 0
+}
+func installHooks() bool {
+	hinst, _, _ := proc(k, "GetModuleHandleW").Call(0)
+	if mh != 0 {
+		unhook.Call(mh)
+		mh = 0
+	}
+	if kh != 0 {
+		unhook.Call(kh)
+		kh = 0
+	}
+	mh, _, _ = setHook.Call(14, mouseCallback, hinst, 0)
+	kh, _, _ = setHook.Call(13, keyCallback, hinst, 0)
+	if mh == 0 || kh == 0 {
+		if mh != 0 {
+			unhook.Call(mh)
+			mh = 0
+		}
+		if kh != 0 {
+			unhook.Call(kh)
+			kh = 0
+		}
+		return false
+	}
+	lastHookMove = time.Now()
+	lastPollCursor = cursor()
+	lastMouse = lastPollCursor
+	return true
+}
+
+var mouseCallback, keyCallback uintptr
+
+func recoverInput() {
+	localReturn(true)
+	clear(keys)
+	clear(buttons)
+	// Preserve suppressed releases until observed; do not release local keys
+	// synthetically or steal focus from the foreground app.
+	cooldown = time.Now().Add(200 * time.Millisecond)
+	if installHooks() {
+		hookRecoveries++
+		edgeNote = "입력 복구 완료 · 경계로 이동하세요"
+	} else {
+		edgeNote = "입력 후크 복구 실패 · 다시 실행하세요"
+	}
+}
+func mouseProc(n int, wparam, lparam uintptr) uintptr {
+	if int32(n) < 0 {
+		return pass(mh, n, wparam, lparam)
+	}
+	m := *(*mouseHook)(unsafe.Pointer(lparam))
+	if m.Flags&1 != 0 || role.Load() != 1 {
+		return pass(mh, n, wparam, lparam)
+	}
+	typ := uint32(wparam)
+	if typ == wmMouseMove {
+		lastHookMove = time.Now()
+	}
+	base, down, up := mouseButton(typ, m.Data)
+	if down {
+		buttons[base] = true
+	}
+	if up {
+		delete(buttons, base)
+		if suppressedMouse[base] && !active.Load() {
+			delete(suppressedMouse, base)
+			return 1
+		}
+	}
+	if !connected.Load() && active.Load() {
+		localReturn(false)
+	}
+	if active.Load() {
+		if typ == wmMouseMove {
+			// Hook blocks local motion; measure relative to the actual parked position.
+			if !anchorSet {
+				return 1
+			}
+			dx, dy := m.Pt.X-anchor.X, m.Pt.Y-anchor.Y
+			if dx != 0 || dy != 0 {
+				if !queue(packet{T: "move", X: dx, Y: dy}) {
+					localReturn(false)
+					return pass(mh, n, wparam, lparam)
+				}
+			}
+			return 1
+		}
+		if down {
+			suppressedMouse[base] = true
+		}
+		if up {
+			delete(suppressedMouse, base)
+		}
+		if !queue(packet{T: "mouse", A: typ, B: m.Data}) {
+			localReturn(false)
+			return pass(mh, n, wparam, lparam)
+		}
+		return 1
+	}
+	if typ == wmMouseMove {
+		old := lastMouse
+		lastMouse = m.Pt
+		if connected.Load() && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
+			r := screen()
+			right := side.Load() == 0
+			edge := (right && m.Pt.X >= r.R-1 && m.Pt.X >= old.X) || (!right && m.Pt.X <= r.L && m.Pt.X <= old.X)
+			if edge && r.height() > 1 {
+				if m.Pt.Y <= r.T+10 || m.Pt.Y >= r.B-11 {
+					noteEdge("모서리 보호 · 화면 가장자리 가운데로 이동")
+					return pass(mh, n, wparam, lparam)
+				}
+				if localHeld() {
+					noteEdge("키 또는 버튼 누름 · 놓고 다시 이동")
+					return pass(mh, n, wparam, lparam)
+				}
+				if h, _, _ := foreground.Call(); mode.Load() == 0 && (h != cachedForeground && h != 0 || quickBlocked()) {
+					noteEdge("활성 앱 확인 또는 커서 잠금 중")
+					return pass(mh, n, wparam, lparam)
+				}
+				if time.Now().UnixNano()-lastPeer.Load() > int64(inputSilenceLimit) {
+					noteEdge("통신 응답 대기 · 복구 후 전환")
+					return pass(mh, n, wparam, lparam)
+				}
+				controlSerial++
+				if queue(packet{T: "enter", N: controlSerial, A: uint32(side.Load()), Y: clamp((m.Pt.Y-r.T)*10000/(r.height()-1), 0, 10000)}) {
+					anchor = point{r.L + r.width()/2, r.T + r.height()/2}
+					activeToken = controlSerial
+					active.Store(true)
+					anchorSet = false
+					moveCursor(anchor.X, anchor.Y)
+					anchor = cursor()
+					anchorSet = true
+					noteEdge("노트북 전환 완료")
+					return 1
+				}
+			}
+		}
+	}
+	return pass(mh, n, wparam, lparam)
+}
+func mouseButton(t, d uint32) (uint32, bool, bool) {
+	switch t {
+	case 0x201:
+		return 1, true, false
+	case 0x202:
+		return 1, false, true
+	case 0x204:
+		return 2, true, false
+	case 0x205:
+		return 2, false, true
+	case 0x207:
+		return 3, true, false
+	case 0x208:
+		return 3, false, true
+	case 0x20b:
+		return 10 + (d >> 16), true, false
+	case 0x20c:
+		return 10 + (d >> 16), false, true
+	}
+	return 0, false, false
+}
+func keyProc(n int, wparam, lparam uintptr) uintptr {
+	if int32(n) < 0 {
+		return pass(kh, n, wparam, lparam)
+	}
+	m := *(*keyHook)(unsafe.Pointer(lparam))
+	if m.Flags&0x10 != 0 {
+		return pass(kh, n, wparam, lparam)
+	}
+	up := m.Flags&0x80 != 0
+	if role.Load() != 1 || !active.Load() {
+		if localPasteKey(m.VK, up) {
+			return 1
+		}
+	}
+	if role.Load() != 1 {
+		return pass(kh, n, wparam, lparam)
+	}
+	if up {
+		delete(keys, m.VK)
+	} else {
+		keys[m.VK] = true
+	}
+	if up && suppressed[m.VK] && !active.Load() {
+		delete(suppressed, m.VK)
+		return 1
+	}
+	if active.Load() {
+		if !connected.Load() {
+			localReturn(false)
+			return pass(kh, n, wparam, lparam)
+		}
+		if m.VK == 0x7b && !up && (keys[0xa2] || keys[0xa3] || keys[0x11]) && (keys[0xa4] || keys[0xa5] || keys[0x12]) {
+			suppressed[m.VK] = true
+			localReturn(true)
+			return 1
+		}
+		if up {
+			delete(suppressed, m.VK)
+		} else {
+			suppressed[m.VK] = true
+		}
+		f := int32(0)
+		if m.Flags&1 != 0 {
+			f |= 1
+		}
+		if up {
+			f |= 2
+		}
+		if !queue(packet{T: "key", A: m.VK, B: m.Scan, X: f}) {
+			localReturn(false)
+			return pass(kh, n, wparam, lparam)
+		}
+		return 1
+	}
+	return pass(kh, n, wparam, lparam)
+}
+
+// INPUT union is 40 bytes on Windows x64. KEYBDINPUT/MOUSEINPUT share offset 8.
+type input struct {
+	Kind uint32
+	Pad  uint32
+	Data [32]byte
+}
+type mouseInput struct {
+	X, Y              int32
+	Data, Flags, Time uint32
+	Pad               uint32
+	Extra             uintptr
+}
+type keyInput struct {
+	VK, Scan    uint16
+	Flags, Time uint32
+	Pad         uint32
+	Extra       uintptr
+}
+
+func injectMouse(flags, data uint32) bool {
+	var i input
+	*(*mouseInput)(unsafe.Pointer(&i.Data[0])) = mouseInput{Flags: flags, Data: data}
+	v, _, _ := sendInput.Call(1, ptr(&i), unsafe.Sizeof(i))
+	return v == 1
+}
+func injectKey(p packet, forceUp bool) bool {
+	var i input
+	i.Kind = 1
+	flags := uint32(0)
+	if p.X&1 != 0 {
+		flags |= 1
+	}
+	if p.X&2 != 0 || forceUp {
+		flags |= 2
+	}
+	ki := keyInput{VK: uint16(p.A), Flags: flags}
+	if p.B != 0 && p.A != 0x13 && p.A != 0x2c && p.A != 0x15 && p.A != 0x19 {
+		ki.VK = 0
+		ki.Scan = uint16(p.B)
+		ki.Flags |= 8
+	}
+	*(*keyInput)(unsafe.Pointer(&i.Data[0])) = ki
+	v, _, _ := sendInput.Call(1, ptr(&i), unsafe.Sizeof(i))
+	return v == 1
+}
+func mouseFlags(t uint32) uint32 {
+	switch t {
+	case 0x201:
+		return 2
+	case 0x202:
+		return 4
+	case 0x204:
+		return 8
+	case 0x205:
+		return 16
+	case 0x207:
+		return 32
+	case 0x208:
+		return 64
+	case 0x20a:
+		return 0x800
+	case 0x20b:
+		return 0x80
+	case 0x20c:
+		return 0x100
+	case 0x20e:
+		return 0x1000
+	}
+	return 0
+}
+func mouseData(p packet) uint32 {
+	if p.A == 0x20a || p.A == 0x20e {
+		return uint32(int32(int16(p.B >> 16)))
+	}
+	if p.A == 0x20b || p.A == 0x20c {
+		return p.B >> 16
+	}
+	return 0
+}
+func releaseRemote() {
+	for _, p := range remoteHeldKeys {
+		injectKey(p, true)
+	}
+	for _, p := range remoteHeldButtons {
+		p.A++
+		injectMouse(mouseFlags(p.A), mouseData(p))
+	}
+	clear(remoteHeldKeys)
+	clear(remoteHeldButtons)
+	clear(failedKeyUps)
+	clear(failedMouseUps)
+	remoteOn.Store(false)
+	remoteReturnGuard = returnGuard{}
+	suppressRemoteV = false
+	clearInjectionWarning()
+}
+func handleRemote(p packet) {
+	switch p.T {
+	case "enter":
+		releaseRemote()
+		r := screen()
+		if r.width() < 3 || r.height() < 3 {
+			return
+		}
+		remoteSide = p.A
+		remoteToken = p.N
+		x := r.L + 2
+		if p.A == 1 {
+			x = r.R - 3
+		}
+		y := r.T + p.Y*(r.height()-1)/10000
+		moveCursor(x, y)
+		remoteLast = point{x, y}
+		remoteOn.Store(true)
+		diagnostic("receiver entered")
+	case "leave":
+		releaseRemote()
+	case "move":
+		if !remoteOn.Load() {
+			return
+		}
+		r := screen()
+		if r.width() < 3 || r.height() < 3 {
+			return
+		}
+		retryFailedReleases()
+		pos := remoteLast
+		pos.X, pos.Y = clamp(pos.X, r.L, r.R-1), clamp(pos.Y, r.T, r.B-1)
+		nx, ny := pos.X+p.X, pos.Y+p.Y
+		eligible := len(remoteHeldButtons) == 0 && len(remoteHeldKeys) == 0 && mode.Load() != 2 && !(mode.Load() == 0 && (blocked.Load() || quickBlocked()))
+		if remoteReturnGuard.update(remoteSide, pos.X, p.X, r.L, r.R, eligible) {
+			diagnostic("receiver deliberate edge return")
+			y := clamp(ny, r.T, r.B-1)
+			releaseRemote()
+			queue(packet{T: "return", N: remoteToken, Y: clamp((y-r.T)*10000/(r.height()-1), 0, 10000)})
+			return
+		}
+		remoteLast = point{clamp(nx, r.L, r.R-1), clamp(ny, r.T, r.B-1)}
+		moveCursor(remoteLast.X, remoteLast.Y)
+	case "key":
+		if !remoteOn.Load() {
+			return
+		}
+		if remotePasteKey(p) {
+			return
+		}
+		if !injectKey(p, false) {
+			noteInjectionFailure("keyboard")
+			if p.X&2 != 0 {
+				if _, held := remoteHeldKeys[p.A]; held {
+					failedKeyUps[p.A] = p
+				}
+			}
+			return
+		}
+		clearInjectionWarning()
+		delete(failedKeyUps, p.A)
+		if p.X&2 != 0 {
+			delete(remoteHeldKeys, p.A)
+		} else {
+			remoteHeldKeys[p.A] = p
+		}
+	case "mouse":
+		if !remoteOn.Load() {
+			return
+		}
+		f := mouseFlags(p.A)
+		if f == 0 {
+			return
+		}
+		if !injectMouse(f, mouseData(p)) {
+			noteInjectionFailure("mouse")
+			if b, _, up := mouseButton(p.A, p.B); up {
+				if _, held := remoteHeldButtons[b]; held {
+					failedMouseUps[b] = p
+				}
+			}
+			return
+		}
+		clearInjectionWarning()
+		b, down, up := mouseButton(p.A, p.B)
+		delete(failedMouseUps, b)
+		if down {
+			remoteHeldButtons[b] = p
+		}
+		if up {
+			delete(remoteHeldButtons, b)
+		}
+	}
+}
+
+// Retry only release events for inputs we actually injected. Never replay a failed down/click.
+func retryFailedReleases() {
+	if len(failedKeyUps)+len(failedMouseUps) == 0 || time.Since(lastReleaseRetry) < 100*time.Millisecond {
+		return
+	}
+	lastReleaseRetry = time.Now()
+	for id, p := range failedKeyUps {
+		if injectKey(p, true) {
+			delete(failedKeyUps, id)
+			delete(remoteHeldKeys, id)
+		}
+	}
+	for id, p := range failedMouseUps {
+		if injectMouse(mouseFlags(p.A), mouseData(p)) {
+			delete(failedMouseUps, id)
+			delete(remoteHeldButtons, id)
+		}
+	}
+}
+func quickBlocked() bool {
+	var c rect
+	r := screen()
+	if v, _, _ := clipRect.Call(ptr(&c)); v != 0 && (c.L > r.L || c.T > r.T || c.R < r.R || c.B < r.B) {
+		return true
+	}
+	return false
+}
+
+var knownGames = map[string]bool{"lostark.exe": true, "league of legends.exe": true, "valorant-win64-shipping.exe": true, "cs2.exe": true, "overwatch.exe": true, "fortniteclient-win64-shipping.exe": true, "r5apex.exe": true, "tslgame.exe": true, "diablo iv.exe": true, "pathofexile.exe": true, "pathofexile_x64.exe": true, "pathofexilesteam.exe": true, "pathofexile2.exe": true, "pathofexile2steam.exe": true, "eldenring.exe": true, "gta5.exe": true, "minecraft.windows.exe": true, "robloxplayerbeta.exe": true}
+var allowed = map[string]bool{"chrome.exe": true, "msedge.exe": true, "firefox.exe": true, "brave.exe": true, "opera.exe": true, "vivaldi.exe": true, "vlc.exe": true, "potplayermini64.exe": true, "mpv.exe": true, "wmplayer.exe": true, "video.ui.exe": true, "explorer.exe": true, "applicationframehost.exe": true, "flowlink.exe": true}
+
+func activeApp() (string, bool) {
+	h, _, _ := foreground.Call()
+	if h == 0 {
+		return "바탕화면 전환 중", false
+	}
+	var cls [128]uint16
+	proc(u, "GetClassNameW").Call(h, ptr(&cls[0]), 128)
+	cn := syscall.UTF16ToString(cls[:])
+	if cn == "Progman" || cn == "WorkerW" || cn == "Shell_TrayWnd" || cn == "Shell_SecondaryTrayWnd" {
+		return "Windows 바탕화면", false
+	}
+	var pid uint32
+	windowPID.Call(h, ptr(&pid))
+	p, _, _ := openProcess.Call(0x1000, 0, uintptr(pid))
+	name := ""
+	if p != 0 {
+		b := make([]uint16, 1024)
+		n := uint32(len(b))
+		if v, _, _ := queryImage.Call(p, 0, ptr(&b[0]), ptr(&n)); v != 0 {
+			name = strings.ToLower(filepath.Base(syscall.UTF16ToString(b)))
+		}
+		closeHandle.Call(p)
+	}
+	if knownGames[name] {
+		return name, true
+	}
+	custom, _ := customGames.Load().(string)
+	for _, s := range strings.Split(custom, ",") {
+		if s = strings.TrimSpace(strings.ToLower(s)); s != "" && s == name {
+			return name, true
+		}
+	}
+	if allowed[name] {
+		return name, false
+	}
+	if quickBlocked() {
+		return name, true
+	}
+	var wr rect
+	var mi struct {
+		Size          uint32
+		Monitor, Work rect
+		Flags         uint32
+	}
+	mi.Size = uint32(unsafe.Sizeof(mi))
+	m, _, _ := monitorFrom.Call(h, 2)
+	if v, _, _ := getRect.Call(h, ptr(&wr)); v != 0 && m != 0 {
+		if v, _, _ := monitorInfo.Call(m, ptr(&mi)); v != 0 {
+			r := mi.Monitor
+			if wr.L <= r.L+2 && wr.T <= r.T+2 && wr.R >= r.R-2 && wr.B >= r.B-2 {
+				return name, true
+			}
+		}
+	}
+	return name, false
+}
+func readClipboard() (string, bool) {
+	v, _, _ := openClip.Call(hwnd)
+	if v == 0 {
+		return "", false
+	}
+	defer closeClip.Call()
+	h, _, _ := getClip.Call(13)
+	if h == 0 {
+		return "", false
+	}
+	n, _, _ := globalSize.Call(h)
+	if n < 2 || n > maxClipboard*2+2 {
+		return "", false
+	}
+	p, _, _ := globalLock.Call(h)
+	if p == 0 {
+		return "", false
+	}
+	defer globalUnlock.Call(h)
+	s := syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(p)), int(n/2)))
+	if len(s) > maxClipboard {
+		return "", false
+	}
+	return s, true
+}
+func writeClipboard(s string) bool {
+	if len(s) > maxClipboard || strings.ContainsRune(s, 0) {
+		return false
+	}
+	b, e := syscall.UTF16FromString(s)
+	if e != nil {
+		return false
+	}
+	h, _, _ := globalAlloc.Call(2, uintptr(len(b)*2))
+	if h == 0 {
+		return false
+	}
+	p, _, _ := globalLock.Call(h)
+	if p == 0 {
+		globalFree.Call(h)
+		return false
+	}
+	copy(unsafe.Slice((*uint16)(unsafe.Pointer(p)), len(b)), b)
+	globalUnlock.Call(h)
+	if v, _, _ := openClip.Call(hwnd); v == 0 {
+		globalFree.Call(h)
+		return false
+	}
+	defer closeClip.Call()
+	if v, _, _ := emptyClip.Call(); v == 0 {
+		globalFree.Call(h)
+		return false
+	}
+	if v, _, _ := setClip.Call(13, h); v == 0 {
+		globalFree.Call(h)
+		return false
+	}
+	return true
+}
+
+var lastFileUI string
+var lastUI string
+var lastDetail string
+var lastCode string
+var tickCount int
+var appName string
+var clipPending *string
+
+func uiTick() {
+	tickCount++
+	if role.Load() == 1 && connected.Load() {
+		pos := cursor()
+		// A physical cursor that moves without our hook seeing events is evidence
+		// that Windows removed the low-level hook. Reinstall and fail local.
+		if pos != lastPollCursor && time.Since(lastHookMove) > 800*time.Millisecond && (!active.Load() || pos != anchor) {
+			missedHookSamples++
+			if missedHookSamples >= 3 {
+				recoverInput()
+				missedHookSamples = 0
+			}
+		} else if time.Since(lastHookMove) < 800*time.Millisecond {
+			missedHookSamples = 0
+		}
+		lastPollCursor = cursor()
+	}
+	if tickCount%3 == 0 {
+		side.Store(cbGet(sideBox))
+		newMode := cbGet(modeBox)
+		if newMode == 2 && active.Load() {
+			localReturn(true)
+		}
+		mode.Store(newMode)
+		v, _, _ := send.Call(clipBox, 0xf0, 0, 0)
+		enabledClip.Store(v == 1)
+		customGames.Store(readText(gameBox))
+		h, _, _ := foreground.Call()
+		if h != cachedForeground || tickCount%15 == 0 {
+			var b bool
+			appName, b = activeApp()
+			if blocked.Swap(b) != b {
+				diagnostic(fmt.Sprintf("smart protection active=%t", b))
+			}
+			cachedForeground = h
+		}
+		if tickCount%15 == 0 {
+			rememberUI()
+		}
+	}
+	if role.Load() == 1 && active.Load() && (!connected.Load() || time.Now().UnixNano()-lastPeer.Load() > int64(inputSilenceLimit)) {
+		diagnostic("controller safety return: transport silence or disconnected")
+		localReturn(connected.Load())
+		edgeNote = "연결 지연 · 로컬 제어로 안전 복귀"
+	}
+	clipboardPoll()
+
+	fs := getFileStatus()
+	if fs != lastFileUI {
+		txt(fileBox, fs)
+		lastFileUI = fs
+	}
+	s, d, c := getStatus()
+	if connected.Load() {
+		if role.Load() == 1 {
+			if active.Load() {
+				s = "연결됨 · 노트북 제어 중"
+			} else if mode.Load() == 2 {
+				s = "연결됨 · 현재 PC 고정"
+			} else if mode.Load() == 0 && blocked.Load() {
+				s = "연결됨 · 게임/전체화면 보호"
+			} else {
+				s = "연결됨 · 데스크톱 제어 중"
+			}
+		} else {
+			s = "연결됨 · 노트북 수신 대기"
+			if remoteOn.Load() {
+				s = "연결됨 · 원격 입력 수신 중"
+			}
+		}
+		if rtt.Load() > 0 {
+			d = fmt.Sprintf("왕복 %.1f ms | TLS 1.3", float64(rtt.Load())/1e6)
+			if role.Load() == 2 && remoteInjectionWarning.Load() {
+				d += "\r\n입력 거부 · 대상 앱 권한 확인 (연결 유지)"
+			}
+			if role.Load() == 1 {
+				if mode.Load() == 0 && blocked.Load() {
+					d += "\r\n보호 앱: " + appName
+				} else if edgeNote != "" {
+					d += "\r\n" + edgeNote
+				} else {
+					d += "\r\n경계 전환 대기"
+				}
+			}
+		}
+	}
+	if s != lastUI {
+		txt(statusBox, s)
+		lastUI = s
+	}
+	if d != lastDetail {
+		txt(detailBox, d)
+		lastDetail = d
+	}
+	if role.Load() == 2 && tickCount%30 == 0 {
+		if p, e := parsePair(c); e == nil {
+			if ip := localAddress(); ip != "" && p.Addr != net.JoinHostPort(ip, port) {
+				p.Addr = net.JoinHostPort(ip, port)
+				setCode(p.String())
+				txt(addrBox, ip)
+			}
+		}
+	}
+	if c != lastCode {
+		lastCode = c
+		if c != "" && role.Load() == 2 {
+			txt(codeBox, c)
+		}
+	}
+}
+
+type wndClass struct {
+	Size, Style                                                    uint32
+	WndProc                                                        uintptr
+	ClsExtra, WndExtra                                             int32
+	Instance, Icon, Cursor, Background, Menu, ClassName, SmallIcon uintptr
+}
+type msg struct {
+	Hwnd           uintptr
+	Message        uint32
+	Pad            uint32
+	WParam, LParam uintptr
+	Time           uint32
+	Pt             point
+	Private        uint32
+}
+
+func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
+	if taskbarCreated != 0 && uintptr(m) == taskbarCreated {
+		trayAdded = false
+		tray(true)
+		return 0
+	}
+	switch m {
+	case 0x14:
+		if bgBrush != 0 {
+			eraseBackground(wp, h)
+			return 1
+		}
+	case 0x138, 0x135:
+		if bgBrush != 0 {
+			return controlColor(wp, lp)
+		}
+	case 0x2b:
+		return drawButton(lp)
+	case 0x112:
+		if wp&0xfff0 == 0xf020 {
+			post.Call(hwnd, wmApp+5, 0, 0)
+			return 0
+		}
+	case trayMessage:
+		if lp == 0x202 || lp == 0x203 {
+			showMain()
+		} else if lp == 0x205 {
+			trayMenu()
+		}
+		return 0
+	case wmCommand:
+		switch int(wp & 0xffff) {
+		case idReceive:
+			receiver(strings.TrimSpace(readText(addrBox)))
+		case idConnect:
+			controller(readText(codeBox))
+		case idStop:
+			stopSession()
+			cfg.Role = 0
+			saveConfig()
+		case idCopy:
+			_, _, c := getStatus()
+			if c != "" {
+				if writeClipboard(c) {
+					lastClipSeq, _, _ = clipSeq.Call()
+					describe("연결 코드 복사됨. 다른 PC에 안전하게 전달하세요.")
+				}
+			} else {
+				describe("받기 시작을 먼저 눌러주세요.")
+			}
+		case idRecover:
+			recoverInput()
+		case idReset:
+			if v, _, _ := proc(u, "MessageBoxW").Call(hwnd, w("저장된 인증 정보를 삭제하면 다른 PC에서 새 연결 코드를 입력해야 합니다. 계속할까요?"), w("FlowLink · 기기 연결 초기화"), 0x24); v == 6 {
+				stopSession()
+				cfg.Role = 0
+				cfg.Code = ""
+				cfg.Cert = nil
+				cfg.Key = nil
+				cfg.Secret = ""
+				txt(codeBox, "")
+				saveConfig()
+				describe("연결 정보 초기화 완료")
+			}
+
+		case idMin:
+			post.Call(hwnd, wmApp+5, 0, 0)
+		case idExit:
+			rememberUI()
+			proc(u, "DestroyWindow").Call(h)
+		case idStart:
+			v, _, _ := send.Call(startBox, 0xf0, 0, 0)
+			cfg.Startup = v == 1
+			if !setStartup(cfg.Startup) {
+				describe("자동 실행 변경 실패")
+			}
+			saveConfig()
+		}
+		return 0
+	case 0x031d: // WM_CLIPBOARDUPDATE
+		clipboardPoll()
+		return 0
+	case wmTimer:
+		uiTick()
+		return 0
+	case wmApp + 1:
+		if !connected.Load() {
+			clipboardReset()
+			localReturn(false)
+			inputInboxRemote.signal()
+			remoteMu.Lock()
+			remoteQueue = nil
+			remotePosted = false
+			remoteMu.Unlock()
+		}
+		return 0
+	case wmApp + 2:
+		returnAt(int32(wp), int64(lp))
+		return 0
+	case wmApp + 3:
+		drainRemote()
+		return 0
+	case wmApp + 4:
+		requestRemotePasteUI(wp, uint64(lp))
+		return 0
+	case wmApp + 5:
+		diagnostic("window hide requested")
+		hideMain()
+		diagnostic("window hide completed")
+		return 0
+	case wmClose:
+		post.Call(hwnd, wmApp+5, 0, 0)
+		return 0
+	case wmDestroy:
+		tray(false)
+		rememberUI()
+		proc(u, "RemoveClipboardFormatListener").Call(h)
+		stopSession()
+		if mh != 0 {
+			unhook.Call(mh)
+		}
+		if kh != 0 {
+			unhook.Call(kh)
+		}
+		close(inputWorkerStop)
+		select {
+		case <-inputWorkerDone:
+		case <-time.After(500 * time.Millisecond):
+		}
+		proc(u, "PostQuitMessage").Call(0)
+		return 0
+	}
+	v, _, _ := def.Call(h, uintptr(m), wp, lp)
+	return v
+}
+func main() {
+	runtime.LockOSThread()
+	mutex, _, err := proc(k, "CreateMutexW").Call(0, 0, w("Local\\FlowLinkDesktop"))
+	if err == syscall.Errno(183) {
+		if old, _, _ := proc(u, "FindWindowW").Call(w("FlowLinkMainWindow"), 0); old != 0 {
+			proc(u, "ShowWindow").Call(old, 9)
+			proc(u, "SetForegroundWindow").Call(old)
+		}
+		if mutex != 0 {
+			closeHandle.Call(mutex)
+		}
+		return
+	}
+	if mutex != 0 {
+		defer closeHandle.Call(mutex)
+	}
+	loadConfig()
+	if p := proc(u, "SetProcessDpiAwarenessContext"); p.Find() == nil {
+		p.Call(^uintptr(3))
+	} else {
+		proc(u, "SetProcessDPIAware").Call()
+	}
+	if p := proc(u, "GetDpiForSystem"); p.Find() == nil {
+		if v, _, _ := p.Call(); v >= 96 && v <= 192 {
+			scale = int(v)
+		}
+	}
+	// Fit fixed preview layout within the primary desktop work area.
+	var work rect
+	if v, _, _ := proc(u, "SystemParametersInfoW").Call(48, 0, ptr(&work), 0); v != 0 {
+		if max := int(work.height()) * 96 / 815; max < scale && max >= 72 {
+			scale = max
+		}
+	}
+	hinst, _, _ := proc(k, "GetModuleHandleW").Call(0)
+	cur, _, _ := proc(u, "LoadCursorW").Call(0, 32512)
+	cls := w("FlowLinkMainWindow")
+	appIcon, _, _ = proc(u, "LoadIconW").Call(hinst, 1)
+	if appIcon == 0 {
+		appIcon, _, _ = proc(u, "LoadIconW").Call(0, 32512)
+	}
+	taskbarCreated, _, _ = proc(u, "RegisterWindowMessageW").Call(w("TaskbarCreated"))
+	wc := wndClass{Icon: appIcon, SmallIcon: appIcon, WndProc: syscall.NewCallback(wnd), Instance: hinst, Cursor: cur, Background: 6, ClassName: cls}
+	wc.Size = uint32(unsafe.Sizeof(wc))
+	if v, _, _ := proc(u, "RegisterClassExW").Call(ptr(&wc)); v == 0 {
+		return
+	}
+	hwnd, _, _ = create.Call(0, cls, w("FlowLink · 0.2.1"), 0x00ca0000, 0x80000000, 0x80000000, uintptr(scaled(606)), uintptr(scaled(804)), 0, 0, hinst, 0)
+	if hwnd == 0 {
+		return
+	}
+	initUI()
+	go diagnosticWriter()
+	diagnostic("FlowLink 0.2.1 startup")
+	go inputWorker()
+	restoreUI()
+	mouseCallback = syscall.NewCallback(mouseProc)
+	keyCallback = syscall.NewCallback(keyProc)
+	if !installHooks() {
+		proc(u, "MessageBoxW").Call(hwnd, w("입력 후크 초기화 실패. 프로그램을 종료합니다."), w("FlowLink"), 0x10)
+		proc(u, "DestroyWindow").Call(hwnd)
+		return
+	}
+	lastMouse = cursor()
+	lastClipSeq, _, _ = clipSeq.Call()
+	proc(u, "AddClipboardFormatListener").Call(hwnd)
+	proc(u, "SetTimer").Call(hwnd, 1, 60, 0)
+	tray(true)
+	if !backgroundStart() || !trayAdded {
+		proc(u, "ShowWindow").Call(hwnd, 5)
+	}
+	restoreConnection()
+	proc(u, "UpdateWindow").Call(hwnd)
+	var m msg
+	for {
+		r, _, _ := proc(u, "GetMessageW").Call(ptr(&m), 0, 0, 0)
+		if int32(r) <= 0 {
+			break
+		}
+		proc(u, "TranslateMessage").Call(ptr(&m))
+		proc(u, "DispatchMessageW").Call(ptr(&m))
+	}
+}

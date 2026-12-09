@@ -1,0 +1,16 @@
+*.exe
+*.test
+*.zip
+*.log
+*.tmp
+*.pem
+*.key
+.env
+.env.*
+settings.json
+settings.dat
+config.json
+Clipboard/
+__pycache__/
+.vscode/
+.idea/

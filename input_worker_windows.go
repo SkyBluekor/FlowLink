@@ -1,0 +1,91 @@
+//go:build windows && amd64
+
+package main
+
+import (
+	"runtime"
+	"sync/atomic"
+	"time"
+)
+
+var inputInboxRemote = newInputInbox()
+var linkEpoch atomic.Uint64
+var inputWorkerStop = make(chan struct{})
+var inputWorkerDone = make(chan struct{})
+var remoteReturnGuard returnGuard
+var remoteInjectionWarning atomic.Bool
+var remotePastePending atomic.Uint64
+var remotePasteSerial atomic.Uint64
+
+// Only the receiver worker owns remote held keys/buttons and logical cursor.
+func inputWorker() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	defer close(inputWorkerDone)
+	defer releaseRemote()
+	var epoch uint64
+	for {
+		select {
+		case <-inputWorkerStop:
+			return
+		case <-inputInboxRemote.wake:
+		}
+		for {
+			current := linkEpoch.Load()
+			if epoch != current || !connected.Load() || role.Load() != 2 {
+				releaseRemote()
+				epoch = current
+			}
+			items := inputInboxRemote.drain()
+			if len(items) == 0 {
+				break
+			}
+			for _, item := range items {
+				if item.epoch != linkEpoch.Load() || !connected.Load() || role.Load() != 2 {
+					continue
+				}
+				if epoch != item.epoch {
+					releaseRemote()
+					epoch = item.epoch
+				}
+				handleRemote(item.p)
+			}
+		}
+	}
+}
+
+func requestRemotePaste(ticket uint64) {
+	h, _, _ := foreground.Call()
+	if h != 0 {
+		post.Call(hwnd, wmApp+4, h, uintptr(ticket))
+	}
+}
+
+// A transient foreground/permission failure must not implicitly switch PCs.
+// Keep cursor control; never bypass Windows UIPI or force foreground changes.
+func noteInjectionFailure(kind string) {
+	if !remoteInjectionWarning.Swap(true) {
+		diagnostic("receiver injection rejected: " + kind)
+	}
+}
+func clearInjectionWarning() { remoteInjectionWarning.Store(false) }
+
+// The network goroutine can see a clipboard announcement before the UI has
+// installed the file list. Tag it so a remote paste never uses stale files.
+func markRemoteClipboard(p *packet) {
+	if p.T == "clipfiles" {
+		p.ticket = remotePasteSerial.Add(1)
+		remotePastePending.Store(p.ticket)
+	} else {
+		remotePastePending.Store(0)
+	}
+}
+func resolveRemotePaste(ticket uint64) {
+	if ticket != 0 {
+		remotePastePending.CompareAndSwap(ticket, 0)
+	}
+}
+
+// Limit UI watchdog false positives during a normal foreground change. This
+// is not a change to the transport timeout.
+const inputSilenceLimit = 1500 * time.Millisecond
