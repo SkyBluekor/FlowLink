@@ -2,8 +2,8 @@ package main
 
 import "time"
 
-// Windows may normalize absolute pointer coordinates by a couple of pixels,
-// and a newly activated window can delay cursor updates beyond one frame.
+// The receiver diagnostics show small differences between requested and
+// observed absolute cursor positions, plus delayed placement on initial entry.
 // Treat small coordinate differences as success; use a longer bounded wait
 // only when initially entering the receiving desktop.
 const cursorConfirmTolerance int32 = 2
