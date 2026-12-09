@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"fmt"
+	"flowlink/internal/wininput"
 	"net"
 	"path/filepath"
 	"runtime"
@@ -37,7 +38,6 @@ var setCursor = proc(u, "SetCursorPos")
 var setHook = proc(u, "SetWindowsHookExW")
 var nextHook = proc(u, "CallNextHookEx")
 var unhook = proc(u, "UnhookWindowsHookEx")
-var sendInput = proc(u, "SendInput")
 var foreground = proc(u, "GetForegroundWindow")
 var windowPID = proc(u, "GetWindowThreadProcessId")
 var openProcess = proc(k, "OpenProcess")
@@ -907,52 +907,15 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 }
 
 // INPUT union is 40 bytes on Windows x64. KEYBDINPUT/MOUSEINPUT share offset 8.
-type input struct {
-	Kind uint32
-	Pad  uint32
-	Data [32]byte
+func injectMouse(flags,data uint32) bool {
+	if !desktopReady.Load() {return false}
+	return wininput.Mouse(flags,data)
 }
-type mouseInput struct {
-	X, Y              int32
-	Data, Flags, Time uint32
-	Pad               uint32
-	Extra             uintptr
-}
-type keyInput struct {
-	VK, Scan    uint16
-	Flags, Time uint32
-	Pad         uint32
-	Extra       uintptr
+func injectKey(p packet,forceUp bool) bool {
+	if !desktopReady.Load() {return false}
+	return wininput.Key(p.A,p.B,p.X,forceUp)
 }
 
-func injectMouse(flags, data uint32) bool {
-	if !desktopReady.Load() {return false}
-	var i input
-	*(*mouseInput)(unsafe.Pointer(&i.Data[0])) = mouseInput{Flags: flags, Data: data}
-	v, _, _ := sendInput.Call(1, ptr(&i), unsafe.Sizeof(i))
-	return v == 1
-}
-func injectKey(p packet, forceUp bool) bool {
-	if !desktopReady.Load() {return false}
-	var i input
-	i.Kind = 1
-	flags := uint32(0)
-	if p.X&1 != 0 {
-		flags |= 1
-	}
-	if p.X&2 != 0 || forceUp {
-		flags |= 2
-	}
-	ki := keyInput{VK: uint16(p.A), Flags: flags}
-	if p.B != 0 && p.A != 0x13 && p.A != 0x2c && p.A != 0x15 && p.A != 0x19 {
-		ki.VK = 0
-		ki.Scan = uint16(p.B)
-		ki.Flags |= 8
-	}
-	*(*keyInput)(unsafe.Pointer(&i.Data[0])) = ki
-	v, _, _ := sendInput.Call(1, ptr(&i), unsafe.Sizeof(i))
-	return v == 1
-}
 func mouseFlags(t uint32) uint32 {
 	switch t {
 	case 0x201:
