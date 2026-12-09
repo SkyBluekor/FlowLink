@@ -3,7 +3,6 @@
 package secureinput
 
 import (
-	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -28,7 +27,6 @@ var closeHandle=agentK.NewProc("CloseHandle")
 var queryImage=agentK.NewProc("QueryFullProcessImageNameW")
 var openToken=syscall.NewLazyDLL("advapi32.dll").NewProc("OpenProcessToken")
 var getTokenInfo=syscall.NewLazyDLL("advapi32.dll").NewProc("GetTokenInformation")
-var agentSendInput=agentU.NewProc("SendInput")
 
 type nativePoint struct{X,Y int32}
 type tokenElevation struct{Elevated uint32}
@@ -121,5 +119,3 @@ func RunAgent(pipeName,desktop string) error {
 }
 func mustUTF16(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 
-// Avoid unused imports in generated builds if protocol constants change.
-var _ = binary.LittleEndian
