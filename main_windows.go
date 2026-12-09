@@ -446,6 +446,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	sessionMu.Unlock()
 	epoch := linkEpoch.Add(1)
 	peerClipboardFeatures.Store(0)
+	peerVersion.Store("")
 	fileRateLimit.Store(initialFileRate)
 	connected.Store(true)
 	inputInboxRemote.signal()
@@ -482,14 +483,14 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			if p.T == "move" || p.T == "mouse" || p.T == "key" { diagReceived.Add(1) }
 			switch p.T {
 			case "ping":
-				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard)}
-				if !q.push(packet{T: "pong", N: p.N, A:featureImageClipboard}) {
+				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);notePeerVersion(p.S)}
+				if !q.push(packet{T: "pong", N: p.N, A:featureImageClipboard,S:appVersion}) {
 					return
 				}
 			case "pong":
 				latency:=time.Duration(time.Now().UnixNano()-p.N)
 				rtt.Store(int64(latency))
-				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updateFileRate(latency)}
+				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);notePeerVersion(p.S);updateFileRate(latency)}
 			case "clip", "clipfiles", "clipimage":
 				if enabledClip.Load() {
 					p.epoch = epoch
@@ -525,7 +526,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			return
 		case <-ping.C:
 			if time.Now().UnixNano()-lastPeer.Load()>int64(time.Second){updateFileRate(0)}
-			if e := diagnosticWritePacket(c, packet{T: "ping", N: time.Now().UnixNano(), A:featureImageClipboard}); e != nil {
+			if e := diagnosticWritePacket(c, packet{T: "ping", N: time.Now().UnixNano(), A:featureImageClipboard,S:appVersion}); e != nil {
 				return
 			}
 		case <-tick.C:
@@ -1251,6 +1252,7 @@ func uiTick() {
 	defer func(){diagLastUI.Store(time.Now().UnixNano());diagUI.Store(0);signalUpdateHealth()}()
 	diagUI.Store(time.Now().UnixNano())
 	tickCount++
+	updateButtonState()
 	if role.Load() == 1 && connected.Load() {
 		pos := cursor()
 		// A physical cursor that moves without our hook seeing events is evidence
@@ -1321,6 +1323,7 @@ func uiTick() {
 		}
 		if rtt.Load() > 0 {
 			d = fmt.Sprintf("왕복 %.1f ms | TLS 1.3", float64(rtt.Load())/1e6)
+			if v,_:=peerVersion.Load().(string);v!="" {d+=" | 상대 v"+v;if v!=appVersion{d+=" (버전 불일치)"}}
 			if role.Load() == 2 && remoteInjectionWarning.Load() {
 				d += "\r\n입력 거부 · 대상 앱 권한 확인 (연결 유지)"
 			}
@@ -1574,6 +1577,7 @@ func main() {
 	initUI()
 	go diagnosticWriter()
 	go diagnosticWatchdog()
+	go backgroundVersionCheck()
 	diagnostic("FlowLink "+appVersion+" startup")
 	go inputWorker()
 	restoreUI()
