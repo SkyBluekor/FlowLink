@@ -2,11 +2,13 @@ package main
 
 import "time"
 
-// Cursor position confirmation is intentionally tolerant of one-pixel
-// normalization/desktop rounding differences. A persistent mismatch is still
-// treated as a failed move and safely returns control.
-const cursorConfirmTolerance int32 = 1
-const cursorConfirmTimeout = 8 * time.Millisecond
+// Windows may normalize absolute pointer coordinates by a couple of pixels,
+// and a newly activated window can delay cursor updates beyond one frame.
+// Treat small coordinate differences as success; use a longer bounded wait
+// only when initially entering the receiving desktop.
+const cursorConfirmTolerance int32 = 2
+const cursorMoveConfirmTimeout = 16 * time.Millisecond
+const cursorEnterConfirmTimeout = 64 * time.Millisecond
 const cursorFailureTimeout = 900 * time.Millisecond
 
 func cursorPositionMatches(actualX, actualY, targetX, targetY, tolerance int32) bool {
