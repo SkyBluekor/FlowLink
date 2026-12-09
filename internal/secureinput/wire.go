@@ -78,7 +78,7 @@ func DecodeRequest(b []byte)(Request,error){
 	var r Request
 	if len(b)!=RequestSize||binary.LittleEndian.Uint32(b[:4])!=Magic||binary.LittleEndian.Uint16(b[4:6])!=Version{return r,errors.New("invalid secure input request")}
 	r.Kind=binary.LittleEndian.Uint16(b[6:8])
-	if r.Kind<KindMove||r.Kind>KindKey||b[30]>1||b[31]!=0{return Request{},errors.New("invalid secure input fields")}
+	if r.Kind<KindMove||r.Kind>KindProbe||b[30]>1||b[31]!=0{return Request{},errors.New("invalid secure input fields")}
 	r.Flags=binary.LittleEndian.Uint32(b[8:12]);r.Data=binary.LittleEndian.Uint32(b[12:16])
 	r.X=int32(binary.LittleEndian.Uint32(b[16:20]));r.Y=int32(binary.LittleEndian.Uint32(b[20:24]))
 	r.VK=binary.LittleEndian.Uint16(b[24:26]);r.Scan=binary.LittleEndian.Uint16(b[26:28]);r.WireFlags=binary.LittleEndian.Uint16(b[28:30]);r.ForceUp=b[30]==1;r.Sequence=binary.LittleEndian.Uint64(b[32:40]);r.AllowedScopes=binary.LittleEndian.Uint32(b[40:44])
