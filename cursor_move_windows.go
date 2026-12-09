@@ -58,11 +58,11 @@ func remoteMoveTo(target point,r rect) bool {
 	var ok bool
 	for {
 		pos,ok=readCursorPosition()
-		if ok&&cursorPositionMatches(pos,target,cursorConfirmTolerance) {break}
+		if ok&&cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {break}
 		if !time.Now().Before(deadline) {break}
 		time.Sleep(time.Millisecond)
 	}
-	if !ok||!cursorPositionMatches(pos,target,cursorConfirmTolerance) {
+	if !ok||!cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {
 		if remoteMoveFailureSince.IsZero() {
 			logCursorPositionMismatch(target,pos,ok,v,time.Since(start),r)
 		}
