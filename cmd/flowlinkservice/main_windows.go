@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 	"flowlink/internal/servicestate"
 	"flowlink/internal/servicestatus"
@@ -140,6 +141,7 @@ func serviceMain(argc uint32,argv uintptr) uintptr {
 }
 func main() {
 	if len(os.Args)==4&&os.Args[1]=="--desktop-agent"{
+		runtime.LockOSThread()
 		if err:=secureinput.RunAgent(os.Args[3],os.Args[2]);err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent:",err);os.Exit(1)}
 		return
 	}
