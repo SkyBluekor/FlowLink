@@ -12,6 +12,7 @@ var desktopReady atomic.Bool
 var peerDesktopPaused atomic.Bool
 var desktopGeneration atomic.Uint64
 var lastDesktopProbe time.Time // input worker only
+var desktopObserved bool // input worker only
 var uiDesktopGeneration uint64 // UI thread only
 
 // Read-only detection. Never attach to another desktop, request write rights,
@@ -33,7 +34,8 @@ func refreshInputDesktop(force bool) {
 	if !force && now.Sub(lastDesktopProbe)<25*time.Millisecond {return}
 	lastDesktopProbe=now
 	ready:=inputDesktopReady()
-	if ready==desktopReady.Load() {return}
+	if desktopObserved && ready==desktopReady.Load() {return}
+	desktopObserved=true
 	desktopReady.Store(ready)
 	desktopGeneration.Add(1)
 	if !ready {
