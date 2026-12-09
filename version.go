@@ -4,9 +4,12 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 const appVersion = "0.2.2"
+
+var activeFileTransfers atomic.Int32
 
 func parseVersion(s string) ([3]int,error) {
 	var v [3]int
