@@ -27,3 +27,5 @@ References: Microsoft PowerToys Mouse Without Borders service-mode documentation
 - `internal/wininput`: actual Win32 keyboard, button and absolute cursor translation/execution extracted from the ordinary app. The existing desktop gate stays in place; tests cover keyboard translation and x64 INPUT layout. The service host cannot use this backend to inject input into a different desktop.
 
 Remaining implementation dependencies: trusted Windows evidence collection, protected signed package and installer, authenticated local IPC and approved interactive-session input backend. No privileged input capability is shipped by these changes.
+
+- `internal/servicestatus`: read-only SCM status query using fixed service identity and query-only permissions. The ordinary app logs changes in the existing diagnostic log. CI checks absent/running/stopped states against a real preview service. This is status discovery, not authentication of an input channel, and cannot enable privileged input.
