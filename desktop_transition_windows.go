@@ -66,11 +66,15 @@ func syncDesktopUI() {
 	ready:=desktopReady.Load()
 	if generation!=uiDesktopGeneration {
 		uiDesktopGeneration=generation
+		// Even if a complete desktop transition happened between UI ticks,
+		// terminate the old sender handoff and invalidate deferred paste.
+		localReturn(true)
+		resolveRemotePaste(expectedTicket)
+		expectedTicket,readyTicket=0,0
 		pasteWindow=0
 		pasteReady=false
 		suppressLocalV=false
 		if !ready {
-			localReturn(true)
 			edgeNote="보안 화면 · 로컬 입력 사용"
 		} else {
 			clear(keys)
