@@ -18,3 +18,11 @@ func TestDesktopAvailabilityFeature(t *testing.T) {
 	if peerDesktopUnavailable(featureImageClipboard) {t.Fatal("legacy peer falsely paused")}
 	if desktopFeatureBits(false)&featureImageClipboard==0 {t.Fatal("image feature lost")}
 }
+
+func TestDesktopHandoffAllowed(t *testing.T) {
+	for _,tc:=range []struct{local,peerPaused,want bool}{
+		{true,false,true},{true,true,false},{false,false,false},{false,true,false},
+	}{
+		if desktopHandoffAllowed(tc.local,tc.peerPaused)!=tc.want {t.Fatal(tc)}
+	}
+}
