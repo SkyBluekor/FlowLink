@@ -15,6 +15,7 @@ const (
 	KindMove uint16 = 1
 	KindMouse uint16 = 2
 	KindKey uint16 = 3
+	KindProbe uint16 = 4
 	StatusDenied uint16 = 0
 	StatusAccepted uint16 = 1
 	StatusInactive uint16 = 2
@@ -56,7 +57,7 @@ func DecodeHello(b []byte)(Hello,error){
 	return h,nil
 }
 func (r Request) Encode()([]byte,error){
-	if r.Kind<KindMove||r.Kind>KindKey{return nil,errors.New("invalid secure input request")}
+	if r.Kind<KindMove||r.Kind>KindProbe{return nil,errors.New("invalid secure input request")}
 	b:=make([]byte,RequestSize)
 	binary.LittleEndian.PutUint32(b[0:4],Magic)
 	binary.LittleEndian.PutUint16(b[4:6],Version)
