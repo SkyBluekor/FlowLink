@@ -11,6 +11,7 @@ const trayMessage = wmApp + 10
 const idExit = 115
 const idStart = 116
 const idReset = 117
+const idFreeze = 119
 
 var appIcon uintptr
 var bgBrush, cardBrush, editBrush uintptr
@@ -227,12 +228,16 @@ func trayMenu() {
 	}
 	defer proc(u, "DestroyMenu").Call(menu)
 	proc(u, "AppendMenuW").Call(menu, 0, 1, w("FlowLink 열기"))
+	proc(u, "AppendMenuW").Call(menu, 0, 3, w("멈춤 진단 기록"))
+	proc(u, "AppendMenuW").Call(menu, 0, 4, w("진단 로그 폴더"))
 	proc(u, "AppendMenuW").Call(menu, 0, 2, w("완전 종료"))
 	proc(u, "SetForegroundWindow").Call(hwnd)
 	cmd, _, _ := proc(u, "TrackPopupMenu").Call(menu, 0x102, uintptr(p.X), uintptr(p.Y), 0, hwnd, 0)
 	if cmd == 1 {
 		showMain()
 	}
+	if cmd == 3 { markFreeze() }
+	if cmd == 4 { openDiagnosticFolder() }
 	if cmd == 2 {
 		proc(u, "DestroyWindow").Call(hwnd)
 	}
