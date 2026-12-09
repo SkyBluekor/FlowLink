@@ -58,10 +58,10 @@ func refreshInputDesktop(force bool) {
 	}
 	// Old entry offers must be returned, not silently discarded, to avoid
 	// stranding the sender. All other queued inputs are stale.
-	for _,item:=range inputInboxRemote.drain() {
-		if item.epoch==linkEpoch.Load() && connected.Load() && item.p.T=="enter" {
-			queue(packet{T:"return",N:item.p.N,Y:5000})
-		}
+	items:=inputInboxRemote.drain()
+	for _,item:=range items {
+		if item.epoch!=linkEpoch.Load()||!connected.Load(){continue}
+		if ready||privileged {inputInboxRemote.push(item.epoch,item.p)} else if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
 	}
 }
 
@@ -73,7 +73,8 @@ func syncDesktopUI() {
 		uiDesktopGeneration=generation
 		// Even if a complete desktop transition happened between UI ticks,
 		// terminate the old sender handoff and invalidate deferred paste.
-		localReturn(true)
+		privileged:=privilegedDesktopReady.Load()
+		if !ready&&!privileged {localReturn(true)}
 		resolveRemotePaste(expectedTicket)
 		expectedTicket,readyTicket=0,0
 		pasteWindow=0
