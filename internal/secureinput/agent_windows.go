@@ -98,7 +98,7 @@ func RunAgent(pipeName,desktop string) error {
 		result:=Response{Status:StatusInactive,Sequence:r.Sequence}
 		if strings.EqualFold(currentInputDesktop(),desktop) {
 			result.Surface=foregroundSurface(desktop)
-			if result.Surface!=0 {
+			if result.Surface!=0 && r.AllowedScopes&(1<<(result.Surface-1))!=0 {
 				ok:=false
 				switch r.Kind {
 				case KindMove:
