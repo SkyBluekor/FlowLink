@@ -206,6 +206,7 @@ func acceptClipboard(p packet) {
 	clipboardPoll()
 }
 func clipboardPoll() {
+	defer diagMark(&diagClipboard)()
 	if !connected.Load() || !enabledClip.Load() {
 		clipboardReset()
 		return
