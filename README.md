@@ -5,7 +5,7 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.2.6 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
+> Development preview 0.2.7 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
 
 ## Features / 주요 기능
 
@@ -42,6 +42,13 @@ Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Wi
 ## Freeze diagnostics / 멈춤 진단
 
 Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA%\FlowLink\diagnostics.log` and `diagnostics.log.1` (approximately 4 MiB each). A background watchdog samples every second and records periodic snapshots every five seconds, and faster during detected stalls. The tray menu includes **멈춤 진단 기록** and **진단 로그 폴더**. Provide both PCs' logs after a freeze. Snapshots contain aggregate input counters, queue depth, control state, RTT, UI/clipboard/transport/receiver work duration, cursor failures, active file transfer count, CPU load and available RAM. Only when cursor placement cannot be confirmed, a diagnostic event records requested/observed cursor coordinates, virtual-screen/clip rectangles and the foreground process name; normal mouse movement and keystroke values, clipboard contents, file names and pairing codes are not logged. Movement coalescing means queued/sent/processed counts are not directly comparable packet-for-packet. A full process or OS hang may prevent recording until recovery. GPU utilization is not sampled.
+
+## 0.2.7 changes — desktop transition groundwork
+
+- Read-only input desktop detection, fail-closed on an inaccessible or non-default desktop (UAC/lock-screen transitions).
+- Keep the authenticated connection alive while pausing remote input, returning control, dropping stale handoff input and canceling deferred paste. The normal screen requires a fresh boundary crossing after recovery.
+- Compact status in the existing connection panel; no additional main-screen controls. Compatible availability hint in existing ping/pong messages; both peers should update.
+- This release does NOT provide remote control of UAC, the lock screen, or elevated apps beyond normal Windows permissions. Privileged service mode remains a separate security-sensitive milestone; see [design and validation gates](docs/desktop-service-plan.md).
 
 ## 0.2.6 changes
 
