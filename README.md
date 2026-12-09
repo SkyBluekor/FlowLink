@@ -45,7 +45,7 @@ Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA
 
 ## 0.2.6 changes
 
-- Receiver movement accepts up to a two-pixel coordinate difference, preventing false cursor failures caused by Windows absolute-coordinate normalization.
+- Receiver movement accepts up to a two-pixel coordinate difference, preventing false cursor failures from the small offsets observed in the 0.2.5 laptop log.
 - Receiver entry waits up to 64ms for Windows to apply the initial cursor move; ordinary movement uses a bounded 16ms confirmation window.
 - This addresses the 0.2.5 laptop diagnostic pattern where `SendInput` accepted an event but `GetCursorPos` reported a 2px difference (outside the previous 1px tolerance), while an initial receiver-entry move did not confirm within 8ms and a later cursor recovery was recorded about 55ms afterward. Mem Reduct must still be re-tested on both physical PCs.
 
