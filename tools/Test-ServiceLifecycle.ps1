@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Service lifecycle smoke test is limited to the disposable Windows CI runner.'
 }
-$name = 'FlowLinkServicePreview'
+$name = 'FlowLinkService'
 $exe = (Get-Item -LiteralPath (Join-Path (Get-Location) 'FlowLinkService.exe')).FullName
 if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
     throw 'Unexpected existing preview service; refusing to modify it.'
@@ -28,7 +28,7 @@ Assert-Probe 'unavailable'
 $created = $false
 try {
     # Low-privilege account, demand start, isolated temporary runner only.
-    & sc.exe create $name binPath= ('"' + $exe + '"') start= demand obj= 'NT AUTHORITY\LocalService'
+    & sc.exe create $name binPath= ('"' + $exe + '"') start= demand obj= 'LocalSystem'
     if ($LASTEXITCODE -ne 0) { throw 'SCM create failed' }
     $created = $true
     & sc.exe start $name
