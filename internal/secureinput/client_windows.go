@@ -38,7 +38,7 @@ func Open(peer [32]byte,epoch uint64)(*Client,error){
 	if ok==0||pid==0{syscall.CloseHandle(syscall.Handle(h));return nil,e}
 	id,e:=processIdentity(pid)
 	if e!=nil{syscall.CloseHandle(syscall.Handle(h));return nil,e}
-	if !strings.EqualFold(filepath.Clean(id.Path),filepath.Clean(serviceExe))||!noReparse(id.Path){
+	if !strings.EqualFold(filepath.Clean(id.Path),filepath.Clean(serviceExe))||!strings.EqualFold(id.SID,"S-1-5-18")||!noReparse(id.Path){
 		syscall.CloseHandle(syscall.Handle(h));return nil,errors.New("untrusted secure input service")
 	}
 	f:=os.NewFile(h,inputPipeName)
