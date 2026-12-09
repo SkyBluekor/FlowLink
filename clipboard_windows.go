@@ -242,7 +242,7 @@ func clipboardPoll() {
 		resolveRemotePaste(expectedTicket)
 		expectedTicket, readyTicket = 0, 0
 		expectedCopy = ""
-	expectedImage = false
+		expectedImage = false
 		pendingText = nil
 		pendingClear = false
 		pasteWindow = 0
@@ -326,7 +326,7 @@ drained:
 				pasteWindow = 0
 				delete(readyCopies, expectedCopy)
 				expectedCopy = ""
-	expectedImage = false
+		expectedImage = false
 			} else if (expectedImage&&writeClipboardImage(res.image)) || (!expectedImage&&writeDrop(res.paths)) {
 				if expectedImage {fileSay("이미지 복사 완료 · Ctrl+V")} else {fileSay("파일 복사 준비 완료 · 탐색기에서 Ctrl+V")}
 				readyTicket = expectedTicket
@@ -335,16 +335,16 @@ drained:
 				lastClipSeq, _, _ = clipSeq.Call()
 				delete(readyCopies, expectedCopy)
 				expectedCopy = ""
-	expectedImage = false
+		expectedImage = false
 				pasteReady = pasteWindow != 0
 			}
 		}
-		if expectedCopy != "" && time.Since(expectedSince) > 3*time.Hour {
+		if expectedCopy != "" && (time.Since(expectedSince) > 3*time.Hour || (expectedImage&&time.Since(expectedSince)>45*time.Second)) {
 			fileSay("파일 준비 시간 초과 · 다시 복사하세요")
 			resolveRemotePaste(expectedTicket)
 			expectedTicket, readyTicket = 0, 0
 			expectedCopy = ""
-	expectedImage = false
+		expectedImage = false
 			pasteWindow = 0
 		}
 	}
