@@ -25,11 +25,20 @@ func inputWorker() {
 	defer close(inputWorkerDone)
 	defer releaseRemote()
 	var epoch uint64
+	cursorWatchdog:=time.NewTicker(100*time.Millisecond)
+	defer cursorWatchdog.Stop()
 	for {
 		select {
 		case <-inputWorkerStop:
 			return
 		case <-inputInboxRemote.wake:
+		case <-cursorWatchdog.C:
+			// A cursor move can fail while the sender has stopped emitting
+			// movement packets. Recover on time, not only on the next packet.
+			if !remoteMoveFailureSince.IsZero() {
+				remoteMoveFailed("confirmation timeout")
+			}
+			continue
 		}
 		for {
 			current := linkEpoch.Load()
