@@ -4,7 +4,6 @@ package secureinput
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,4 +74,3 @@ func (c *Client) closeLocked(){if c.closed{return};c.closed=true;if c.file!=nil{
 func (c *Client) Close(){if c==nil{return};c.mu.Lock();defer c.mu.Unlock();c.closeLocked()}
 func ForegroundElevated()bool{return foregroundSurface("Default")==1}
 
-var _ io.Reader
