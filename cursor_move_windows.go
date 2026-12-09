@@ -26,6 +26,16 @@ func recordCursorFailure(api string, err error) {
 // Use ordinary Windows input events for the receiver, including drag events.
 // Never switch desktops, remove another application's cursor restriction,
 // or try a different API to bypass a rejected SendInput call.
+func logCursorPositionMismatch(target, observed point, readOK bool, sendCount uintptr, elapsed time.Duration, r rect) {
+	diagCursorFailures.Add(1)
+	var clip rect
+	clipOK,_,_:=clipRect.Call(ptr(&clip))
+	app,protected:=activeApp()
+	diagnostic(fmt.Sprintf("cursor position mismatch target=(%d,%d) observed=(%d,%d) read_ok=%t delta=(%d,%d) send_count=%d elapsed_ms=%.2f screen=(%d,%d,%d,%d) clip_ok=%t clip=(%d,%d,%d,%d) foreground=%q protected=%t",
+		target.X,target.Y,observed.X,observed.Y,readOK,observed.X-target.X,observed.Y-target.Y,sendCount,float64(elapsed)/float64(time.Millisecond),
+		r.L,r.T,r.R,r.B,clipOK!=0,clip.L,clip.T,clip.R,clip.B,app,protected))
+}
+
 func remoteMoveTo(target point,r rect) bool {
 	var i input
 	*(*mouseInput)(unsafe.Pointer(&i.Data[0]))=mouseInput{
@@ -33,20 +43,29 @@ func remoteMoveTo(target point,r rect) bool {
 		Y:absoluteMouseAxis(target.Y,r.T,r.height()),
 		Flags:0x0001|0x4000|0x8000, // MOVE | VIRTUALDESK | ABSOLUTE
 	}
+	start:=time.Now()
 	v,_,e:=sendInput.Call(1,ptr(&i),unsafe.Sizeof(i))
 	if v!=1 {
 		recordCursorFailure("SendInput(move)",e)
 		remoteMoveFailed("SendInput rejected")
 		return false
 	}
-	// SendInput queues input. Give Windows a brief opportunity to apply it,
-	// then use only the observed cursor position (never an invented position).
-	pos,ok:=readCursorPosition()
-	if !ok||pos!=target {
-		time.Sleep(time.Millisecond)
+	// SendInput queues an event; GetCursorPos may still expose the previous
+	// position briefly. Poll for a bounded interval instead of failing after
+	// a single 1ms sample. One pixel of rounding tolerance avoids false faults.
+	deadline:=time.Now().Add(cursorConfirmTimeout)
+	var pos point
+	var ok bool
+	for {
 		pos,ok=readCursorPosition()
+		if ok&&cursorPositionMatches(pos,target,cursorConfirmTolerance) {break}
+		if !time.Now().Before(deadline) {break}
+		time.Sleep(time.Millisecond)
 	}
-	if !ok||pos!=target {
+	if !ok||!cursorPositionMatches(pos,target,cursorConfirmTolerance) {
+		if remoteMoveFailureSince.IsZero() {
+			logCursorPositionMismatch(target,pos,ok,v,time.Since(start),r)
+		}
 		remoteMoveFailed("position not confirmed")
 		return false
 	}
@@ -68,7 +87,7 @@ func remoteMoveFailed(reason string) {
 	}
 	// A persistent failure must not strand the physical mouse on the sender.
 	// Return safely with the existing protocol; no permission escalation.
-	if time.Since(remoteMoveFailureSince)<900*time.Millisecond {return}
+	if !cursorFailureExpired(remoteMoveFailureSince,time.Now()) {return}
 	r:=screen()
 	y:=int32(5000)
 	if pos,ok:=readCursorPosition();ok&&r.height()>1 {
