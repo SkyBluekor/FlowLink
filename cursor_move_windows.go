@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"time"
+	"flowlink/internal/secureinput"
 	"flowlink/internal/wininput"
 )
 
@@ -37,9 +38,24 @@ func logCursorPositionMismatch(target, observed point, readOK bool, sendCount ui
 }
 
 func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
-	if !desktopReady.Load() {return false}
 	start:=time.Now()
-	v,e:=wininput.AbsoluteMove(absoluteMouseAxis(target.X,r.L,r.width()),absoluteMouseAxis(target.Y,r.T,r.height()))
+	axisX:=absoluteMouseAxis(target.X,r.L,r.width())
+	axisY:=absoluteMouseAxis(target.Y,r.T,r.height())
+	var v uintptr
+	var e error
+	if privilegedDesktopReady.Load()||secureinput.ForegroundElevated(){
+		if c:=currentSecureClient();c!=nil{
+			res,err:=c.Inject(secureinput.Request{Kind:secureinput.KindMove,X:axisX,Y:axisY})
+			e=err
+			if err==nil&&res.Status==secureinput.StatusAccepted{
+				v=1;rememberSecureCursor(res)
+			}else if !desktopReady.Load(){recordCursorFailure("secure input move",err);remoteMoveFailed("privileged input rejected");return false}
+		}else if !desktopReady.Load(){remoteMoveFailed("privileged input service unavailable");return false}
+	}
+	if v==0 {
+		if !desktopReady.Load(){return false}
+		v,e=wininput.AbsoluteMove(axisX,axisY)
+	}
 	if v!=1 {
 		recordCursorFailure("SendInput(move)",e)
 		remoteMoveFailed("SendInput rejected")
@@ -54,6 +70,7 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 	var pos point
 	var ok bool
 	for {
+		if privilegedDesktopReady.Load(){if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}}}
 		pos,ok=readCursorPosition()
 		if ok&&cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {break}
 		if !time.Now().Before(deadline) {break}
