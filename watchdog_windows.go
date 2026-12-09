@@ -56,8 +56,8 @@ func systemLoad(prev *loadSample)(int,uint64) {
 }
 func diagnosticSnapshot(reason string, cpu int, mem uint64) {
 	out,in:=queueDepths()
-	diagnostic(fmt.Sprintf("snapshot reason=%s role=%d connected=%t active=%t remote=%t epoch=%d blocked=%t mode=%d rtt_ms=%.1f peer_age_ms=%d ui_busy_ms=%d ui_last_tick_ms=%d clipboard_busy_ms=%d send_busy_ms=%d worker_busy_ms=%d hook_age_ms=%d out_queue=%d in_queue=%d hook_moves=%d queued=%d sent=%d received=%d processed=%d injection_failures=%d cursor_failures=%d log_dropped=%d files_active=%d cpu_pct=%d available_ram_mib=%d",
-		reason,role.Load(),connected.Load(),active.Load(),remoteOn.Load(),linkEpoch.Load(),blocked.Load(),mode.Load(),float64(rtt.Load())/1e6,diagAge(lastPeer.Load()),diagAge(diagUI.Load()),diagAge(diagLastUI.Load()),diagAge(diagClipboard.Load()),diagAge(diagWrite.Load()),diagAge(diagWorker.Load()),diagAge(diagLastMove.Load()),out,in,diagHook.Load(),diagQueued.Load(),diagSent.Load(),diagReceived.Load(),diagProcessed.Load(),diagInjection.Load(),diagCursorFailures.Load(),diagDropped.Load(),activeFileTransfers.Load(),cpu,mem))
+	diagnostic(fmt.Sprintf("snapshot reason=%s role=%d connected=%t active=%t remote=%t epoch=%d blocked=%t mode=%d rtt_ms=%.1f peer_age_ms=%d ui_busy_ms=%d ui_last_tick_ms=%d clipboard_busy_ms=%d send_busy_ms=%d worker_busy_ms=%d hook_age_ms=%d out_queue=%d in_queue=%d hook_moves=%d queued=%d sent=%d received=%d processed=%d injection_failures=%d cursor_failures=%d cursor_recoveries=%d log_dropped=%d files_active=%d cpu_pct=%d available_ram_mib=%d",
+		reason,role.Load(),connected.Load(),active.Load(),remoteOn.Load(),linkEpoch.Load(),blocked.Load(),mode.Load(),float64(rtt.Load())/1e6,diagAge(lastPeer.Load()),diagAge(diagUI.Load()),diagAge(diagLastUI.Load()),diagAge(diagClipboard.Load()),diagAge(diagWrite.Load()),diagAge(diagWorker.Load()),diagAge(diagLastMove.Load()),out,in,diagHook.Load(),diagQueued.Load(),diagSent.Load(),diagReceived.Load(),diagProcessed.Load(),diagInjection.Load(),diagCursorFailures.Load(),diagCursorRecoveries.Load(),diagDropped.Load(),activeFileTransfers.Load(),cpu,mem))
 }
 func diagnosticWatchdog() {
 	t:=time.NewTicker(time.Second)
@@ -65,6 +65,7 @@ func diagnosticWatchdog() {
 	var prev loadSample
 	var count int
 	var wasActive,wasRemote,wasConnected bool
+	var lastCursorFailures,lastRecoveries uint64
 	for range t.C {
 		count++
 		cpu,mem:=systemLoad(&prev)
@@ -76,10 +77,13 @@ func diagnosticWatchdog() {
 		case diagAge(diagWorker.Load())>500:reason="receiver_worker_stall"
 		case diagAge(diagWrite.Load())>500:reason="transport_write_stall"
 		case c && diagAge(lastPeer.Load())>1000:reason="peer_silence"
+		case diagCursorFailures.Load()!=lastCursorFailures:reason="cursor_api_failure"
+		case diagCursorRecoveries.Load()!=lastRecoveries:reason="cursor_recovered"
 		case a!=wasActive||r!=wasRemote||c!=wasConnected:reason="control_state_change"
 		case count%5==0:reason="periodic"
 		}
 		wasActive,wasRemote,wasConnected=a,r,c
+		lastCursorFailures,lastRecoveries=diagCursorFailures.Load(),diagCursorRecoveries.Load()
 		if reason!=""{diagnosticSnapshot(reason,cpu,mem)}
 	}
 }

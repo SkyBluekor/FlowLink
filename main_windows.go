@@ -84,9 +84,16 @@ func screen() rect {
 	d, _, _ := metrics.Call(79)
 	return rect{int32(a), int32(b), int32(a) + int32(c), int32(b) + int32(d)}
 }
-func cursor() point         { var p point; getCursor.Call(ptr(&p)); return p }
-func moveCursor(x, y int32) {
-	if ok,_,_:=setCursor.Call(uintptr(x),uintptr(y));ok==0 {diagCursorFailures.Add(1)}
+func readCursorPosition() (point,bool) {
+	var p point
+	ok,_,_:=getCursor.Call(ptr(&p))
+	return p,ok!=0
+}
+func cursor() point { p,_:=readCursorPosition();return p }
+func moveCursor(x, y int32) bool {
+	ok,_,e:=setCursor.Call(uintptr(x),uintptr(y))
+	if ok==0 { recordCursorFailure("SetCursorPos",e);return false }
+	return true
 }
 
 const (
@@ -690,7 +697,6 @@ func installHooks() bool {
 	}
 	lastHookMove = time.Now()
 		diagLastMove.Store(lastHookMove.UnixNano())
-		diagHook.Add(1)
 	lastPollCursor = cursor()
 	lastMouse = lastPollCursor
 	return true
@@ -723,6 +729,8 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 	typ := uint32(wparam)
 	if typ == wmMouseMove {
 		lastHookMove = time.Now()
+		diagLastMove.Store(lastHookMove.UnixNano())
+		diagHook.Add(1)
 	}
 	base, down, up := mouseButton(typ, m.Data)
 	if down {
@@ -781,8 +789,8 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 					noteEdge("키 또는 버튼 누름 · 놓고 다시 이동")
 					return pass(mh, n, wparam, lparam)
 				}
-				if h, _, _ := foreground.Call(); mode.Load() == 0 && (h != cachedForeground && h != 0 || quickBlocked()) {
-					noteEdge("활성 앱 확인 또는 커서 잠금 중")
+				if h, _, _ := foreground.Call(); mode.Load() == 0 && h != cachedForeground && h != 0 {
+					noteEdge("활성 앱 확인 중")
 					return pass(mh, n, wparam, lparam)
 				}
 				if time.Now().UnixNano()-lastPeer.Load() > int64(inputSilenceLimit) {
@@ -795,7 +803,11 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 					activeToken = controlSerial
 					active.Store(true)
 					anchorSet = false
-					moveCursor(anchor.X, anchor.Y)
+					if !moveCursor(anchor.X, anchor.Y) {
+						diagnostic("controller anchor placement failed")
+						localReturn(true)
+						return pass(mh,n,wparam,lparam)
+					}
 					anchor = cursor()
 					anchorSet = true
 					noteEdge("노트북 전환 완료")
@@ -977,6 +989,7 @@ func releaseRemote() {
 	clear(failedMouseUps)
 	remoteOn.Store(false)
 	remoteReturnGuard = returnGuard{}
+	remoteMoveFailureSince = time.Time{}
 	suppressRemoteV = false
 	clearInjectionWarning()
 }
@@ -995,9 +1008,8 @@ func handleRemote(p packet) {
 			x = r.R - 3
 		}
 		y := r.T + p.Y*(r.height()-1)/10000
-		moveCursor(x, y)
-		remoteLast = point{x, y}
 		remoteOn.Store(true)
+		remoteMoveTo(point{x,y},r)
 		diagnostic("receiver entered")
 	case "leave":
 		releaseRemote()
@@ -1010,19 +1022,22 @@ func handleRemote(p packet) {
 			return
 		}
 		retryFailedReleases()
-		pos := remoteLast
+		pos,ok := readCursorPosition()
+		if !ok { remoteMoveFailed("GetCursorPos");return }
 		pos.X, pos.Y = clamp(pos.X, r.L, r.R-1), clamp(pos.Y, r.T, r.B-1)
 		nx, ny := pos.X+p.X, pos.Y+p.Y
-		eligible := len(remoteHeldButtons) == 0 && len(remoteHeldKeys) == 0 && mode.Load() != 2 && !(mode.Load() == 0 && (blocked.Load() || quickBlocked()))
-		if remoteReturnGuard.update(remoteSide, pos.X, p.X, r.L, r.R, eligible) {
-			diagnostic("receiver deliberate edge return")
-			y := clamp(ny, r.T, r.B-1)
+		target:=point{clamp(nx,r.L,r.R-1),clamp(ny,r.T,r.B-1)}
+		if !remoteMoveTo(target,r) {return}
+		eligible := len(remoteHeldButtons) == 0 && len(remoteHeldKeys) == 0 && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load())
+		// Return only when the physical cursor actually reached the joining edge.
+		atEdge:=physicalReturnEdge(remoteSide,remoteLast.X,r.L,r.R)
+		if remoteReturnGuard.update(remoteSide, pos.X, p.X, r.L, r.R, eligible&&atEdge) {
+			diagnostic("receiver deliberate edge return (physical edge)")
+			y := remoteLast.Y
 			releaseRemote()
 			queue(packet{T: "return", N: remoteToken, Y: clamp((y-r.T)*10000/(r.height()-1), 0, 10000)})
 			return
 		}
-		remoteLast = point{clamp(nx, r.L, r.R-1), clamp(ny, r.T, r.B-1)}
-		moveCursor(remoteLast.X, remoteLast.Y)
 	case "key":
 		if !remoteOn.Load() {
 			return
@@ -1049,6 +1064,10 @@ func handleRemote(p packet) {
 	case "mouse":
 		if !remoteOn.Load() {
 			return
+		}
+		if !remoteMoveFailureSince.IsZero() {
+			b,_,up:=mouseButton(p.A,p.B)
+			if _,held:=remoteHeldButtons[b];!up||!held{return}
 		}
 		f := mouseFlags(p.A)
 		if f == 0 {
@@ -1094,17 +1113,8 @@ func retryFailedReleases() {
 		}
 	}
 }
-func quickBlocked() bool {
-	var c rect
-	r := screen()
-	if v, _, _ := clipRect.Call(ptr(&c)); v != 0 && (c.L > r.L || c.T > r.T || c.R < r.R || c.B < r.B) {
-		return true
-	}
-	return false
-}
-
 var knownGames = map[string]bool{"lostark.exe": true, "league of legends.exe": true, "valorant-win64-shipping.exe": true, "cs2.exe": true, "overwatch.exe": true, "fortniteclient-win64-shipping.exe": true, "r5apex.exe": true, "tslgame.exe": true, "diablo iv.exe": true, "pathofexile.exe": true, "pathofexile_x64.exe": true, "pathofexilesteam.exe": true, "pathofexile2.exe": true, "pathofexile2steam.exe": true, "eldenring.exe": true, "gta5.exe": true, "minecraft.windows.exe": true, "robloxplayerbeta.exe": true}
-var allowed = map[string]bool{"chrome.exe": true, "msedge.exe": true, "firefox.exe": true, "brave.exe": true, "opera.exe": true, "vivaldi.exe": true, "vlc.exe": true, "potplayermini64.exe": true, "mpv.exe": true, "wmplayer.exe": true, "video.ui.exe": true, "explorer.exe": true, "applicationframehost.exe": true, "flowlink.exe": true}
+var allowed = map[string]bool{"chrome.exe": true, "msedge.exe": true, "firefox.exe": true, "brave.exe": true, "opera.exe": true, "vivaldi.exe": true, "vlc.exe": true, "potplayermini64.exe": true, "mpv.exe": true, "wmplayer.exe": true, "video.ui.exe": true, "explorer.exe": true, "applicationframehost.exe": true, "flowlink.exe": true, "taskmgr.exe": true, "nvcplui.exe": true, "memreduct.exe": true, "memreduct64.exe": true, "screenclippinghost.exe": true, "snippingtool.exe": true, "searchhost.exe": true, "startmenuexperiencehost.exe": true, "shellexperiencehost.exe": true}
 
 func activeApp() (string, bool) {
 	h, _, _ := foreground.Call()
@@ -1141,9 +1151,10 @@ func activeApp() (string, bool) {
 	if allowed[name] {
 		return name, false
 	}
-	if quickBlocked() {
-		return name, true
-	}
+	if cn=="#32768" || cn=="NotifyIconOverflowWindow" || cn=="TopLevelWindowForOverflowXamlIsland" {return name,false}
+	// A normal framed/maximized window is not a fullscreen game.
+	style,_,_:=proc(u,"GetWindowLongPtrW").Call(h,uintptr(uint32(0xfffffff0)))
+	if style&0x00c00000!=0 {return name,false}
 	var wr rect
 	var mi struct {
 		Size          uint32
@@ -1264,7 +1275,7 @@ func uiTick() {
 			var b bool
 			appName, b = activeApp()
 			if blocked.Swap(b) != b {
-				diagnostic(fmt.Sprintf("smart protection active=%t", b))
+				diagnostic(fmt.Sprintf("smart protection active=%t app=%q", b, appName))
 			}
 			cachedForeground = h
 		}
@@ -1538,12 +1549,12 @@ func main() {
 	hinst, _, _ := proc(k, "GetModuleHandleW").Call(0)
 	cur, _, _ := proc(u, "LoadCursorW").Call(0, 32512)
 	cls := w("FlowLinkMainWindow")
-	appIcon, _, _ = proc(u, "LoadIconW").Call(hinst, 1)
-	if appIcon == 0 {
-		appIcon, _, _ = proc(u, "LoadIconW").Call(0, 32512)
-	}
+	appIcon=loadBrandIcon(hinst,false)
+	appSmallIcon=loadBrandIcon(hinst,true)
+	if appIcon==0 {appIcon,_,_=proc(u,"LoadIconW").Call(0,32512)}
+	if appSmallIcon==0 {appSmallIcon=appIcon}
 	taskbarCreated, _, _ = proc(u, "RegisterWindowMessageW").Call(w("TaskbarCreated"))
-	wc := wndClass{Icon: appIcon, SmallIcon: appIcon, WndProc: syscall.NewCallback(wnd), Instance: hinst, Cursor: cur, Background: 6, ClassName: cls}
+	wc := wndClass{Icon: appIcon, SmallIcon: appSmallIcon, WndProc: syscall.NewCallback(wnd), Instance: hinst, Cursor: cur, Background: 6, ClassName: cls}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	if v, _, _ := proc(u, "RegisterClassExW").Call(ptr(&wc)); v == 0 {
 		return
@@ -1552,6 +1563,8 @@ func main() {
 	if hwnd == 0 {
 		return
 	}
+	applyWindowIcons()
+	notifyUpdatedIcon()
 	initUI()
 	go diagnosticWriter()
 	go diagnosticWatchdog()

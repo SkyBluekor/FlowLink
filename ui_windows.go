@@ -198,7 +198,7 @@ type notifyIcon struct {
 }
 
 func tray(add bool) {
-	n := notifyIcon{Hwnd: hwnd, ID: 1, Flags: 7, Callback: trayMessage, Icon: appIcon}
+	n := notifyIcon{Hwnd: hwnd, ID: 1, Flags: 7, Callback: trayMessage, Icon: appSmallIcon}
 	n.Size = uint32(unsafe.Sizeof(n))
 	copy(n.Tip[:], syscall.StringToUTF16("FlowLink · PC 공유"))
 	if add {

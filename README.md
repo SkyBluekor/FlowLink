@@ -5,7 +5,7 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.2.2 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
+> Development preview 0.2.3 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
 
 ## Features / 주요 기능
 
@@ -42,6 +42,13 @@ Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Wi
 ## Freeze diagnostics / 멈춤 진단
 
 Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA%\FlowLink\diagnostics.log` and `diagnostics.log.1` (approximately 4 MiB each). A background watchdog samples every second and records periodic snapshots every five seconds, and faster during detected stalls. The tray menu includes **멈춤 진단 기록** and **진단 로그 폴더**. Provide both PCs' logs after a freeze. Snapshots contain aggregate input counters, queue depth, control state, RTT, UI/clipboard/transport/receiver work duration, cursor failures, active file transfer count, CPU load and available RAM; they do not record keystroke values, coordinates, clipboard contents, file names or pairing codes. Movement coalescing means queued/sent/processed counts are not directly comparable packet-for-packet. A full process or OS hang may prevent recording until recovery. GPU utilization is not sampled.
+
+## 0.2.3 changes
+
+- Receiver motion uses standard absolute virtual-desktop SendInput events and checks actual cursor position before evaluating boundary return. Sustained cursor failures request a safe return instead of accumulating fictitious coordinates. Windows privilege restrictions remain in force.
+- Smart mode no longer classifies every ClipCursor rectangle or framed maximized window as a game. Known and custom game processes and unrecognized borderless fullscreen windows remain protected; add unknown windowed games to the custom list.
+- Native-size embedded window and notification-area icons; Explorer item refresh on update. Old pinned shortcuts may need to be unpinned and re-pinned if Explorer retains a stale icon.
+- Screenshot overlay and elevated-window behavior still require Windows two-PC validation; image clipboard is not implemented in this version.
 
 ## Current limitations / 알려진 제한
 
