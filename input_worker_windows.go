@@ -25,7 +25,8 @@ func inputWorker() {
 	defer close(inputWorkerDone)
 	defer releaseRemote()
 	var epoch uint64
-	cursorWatchdog:=time.NewTicker(100*time.Millisecond)
+	cursorWatchdog:=time.NewTicker(50*time.Millisecond)
+	refreshInputDesktop(true)
 	defer cursorWatchdog.Stop()
 	for {
 		select {
@@ -33,6 +34,7 @@ func inputWorker() {
 			return
 		case <-inputInboxRemote.wake:
 		case <-cursorWatchdog.C:
+			refreshInputDesktop(true)
 			// A cursor move can fail while the sender has stopped emitting
 			// movement packets. Recover on time, not only on the next packet.
 			if !remoteMoveFailureSince.IsZero() {
@@ -41,11 +43,13 @@ func inputWorker() {
 			continue
 		}
 		for {
+			refreshInputDesktop(false)
 			current := linkEpoch.Load()
 			if epoch != current || !connected.Load() || role.Load() != 2 {
 				releaseRemote()
 				epoch = current
 			}
+			batchDesktop:=desktopGeneration.Load()
 			items := inputInboxRemote.drain()
 			if len(items) == 0 {
 				break
@@ -57,6 +61,11 @@ func inputWorker() {
 				if epoch != item.epoch {
 					releaseRemote()
 					epoch = item.epoch
+				}
+				refreshInputDesktop(false)
+				if !desktopReady.Load() || batchDesktop!=desktopGeneration.Load() {
+					if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
+					continue
 				}
 				func(){
 					defer diagMark(&diagWorker)()
