@@ -48,7 +48,11 @@ func inputWorker() {
 					releaseRemote()
 					epoch = item.epoch
 				}
-				handleRemote(item.p)
+				func(){
+					defer diagMark(&diagWorker)()
+					handleRemote(item.p)
+					if item.p.T == "move" || item.p.T == "mouse" || item.p.T == "key" { diagProcessed.Add(1) }
+				}()
 			}
 		}
 	}
@@ -64,6 +68,7 @@ func requestRemotePaste(ticket uint64) {
 // A transient foreground/permission failure must not implicitly switch PCs.
 // Keep cursor control; never bypass Windows UIPI or force foreground changes.
 func noteInjectionFailure(kind string) {
+	diagInjection.Add(1)
 	if !remoteInjectionWarning.Swap(true) {
 		diagnostic("receiver injection rejected: " + kind)
 	}
