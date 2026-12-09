@@ -1394,6 +1394,8 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 			} else {
 				describe("받기 시작을 먼저 눌러주세요.")
 			}
+		case idUpdate:
+			startUpdateCheck()
 		case idRecover:
 			recoverInput()
 		case idReset:
@@ -1448,6 +1450,9 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 		return 0
 	case wmApp + 4:
 		requestRemotePasteUI(wp, uint64(lp))
+		return 0
+	case updateReadyMessage:
+		offerPreparedUpdate()
 		return 0
 	case wmApp + 5:
 		diagnostic("window hide requested")
@@ -1526,13 +1531,13 @@ func main() {
 	if v, _, _ := proc(u, "RegisterClassExW").Call(ptr(&wc)); v == 0 {
 		return
 	}
-	hwnd, _, _ = create.Call(0, cls, w("FlowLink · 0.2.1"), 0x00ca0000, 0x80000000, 0x80000000, uintptr(scaled(606)), uintptr(scaled(804)), 0, 0, hinst, 0)
+	hwnd, _, _ = create.Call(0, cls, w("FlowLink · "+appVersion), 0x00ca0000, 0x80000000, 0x80000000, uintptr(scaled(606)), uintptr(scaled(804)), 0, 0, hinst, 0)
 	if hwnd == 0 {
 		return
 	}
 	initUI()
 	go diagnosticWriter()
-	diagnostic("FlowLink 0.2.1 startup")
+	diagnostic("FlowLink "+appVersion+" startup")
 	go inputWorker()
 	restoreUI()
 	mouseCallback = syscall.NewCallback(mouseProc)
@@ -1552,6 +1557,7 @@ func main() {
 	}
 	restoreConnection()
 	proc(u, "UpdateWindow").Call(hwnd)
+	signalUpdateHealth()
 	var m msg
 	for {
 		r, _, _ := proc(u, "GetMessageW").Call(ptr(&m), 0, 0, 0)
