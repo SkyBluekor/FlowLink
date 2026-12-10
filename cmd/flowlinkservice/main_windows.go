@@ -125,11 +125,8 @@ func serviceMain(argc uint32,argv uintptr) uintptr {
 				session,_,_:=getActiveSession.Call()
 				if err:=agentManager.Restart(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent restart failed:",err)}
 			case <-t.C:
-				_,count:=agentManagerReady()
-				if count==0{
-					session,_,_:=getActiveSession.Call()
-					if err:=agentManager.Restart(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent retry failed:",err)}
-				}
+				session,_,_:=getActiveSession.Call()
+				if err:=agentManager.Sync(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent sync failed:",err)}
 			}
 		}
 	}()
