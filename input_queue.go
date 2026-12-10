@@ -1,12 +1,16 @@
 package main
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // Incoming input has a separate, bounded queue from clipboard/UI work.
 // The epoch belongs to a single authenticated connection, not a saved pairing.
 type incomingInput struct {
 	epoch uint64
 	p     packet
+	received time.Time
 }
 type inputInbox struct {
 	mu    sync.Mutex
@@ -22,6 +26,10 @@ func (q *inputInbox) signal() {
 	}
 }
 func (q *inputInbox) push(epoch uint64, p packet) bool {
+	return q.pushItem(incomingInput{epoch:epoch,p:p,received:time.Now()})
+}
+func (q *inputInbox) pushItem(item incomingInput) bool {
+	epoch,p:=item.epoch,item.p
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if n := len(q.items); n > 0 && q.items[n-1].epoch == epoch && q.items[n-1].p.T == "move" && p.T == "move" {
@@ -33,7 +41,7 @@ func (q *inputInbox) push(epoch uint64, p packet) bool {
 	if len(q.items) >= 512 {
 		return false
 	}
-	q.items = append(q.items, incomingInput{epoch, p})
+	q.items = append(q.items, item)
 	q.signal()
 	return true
 }
