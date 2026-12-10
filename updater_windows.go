@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 const idUpdate = 118
@@ -149,7 +150,7 @@ func downloadUpdate() (*preparedUpdate,error) {
 		if closeErr!=nil{return nil,closeErr}
 		if n!=a.Size||hex.EncodeToString(h.Sum(nil))!=strings.ToLower(digest){return nil,errors.New("update size or SHA256 mismatch")}
 		ok=true
-		return &preparedUpdate{version,dir,target,payload,strings.ToLower(digest)},nil
+		return &preparedUpdate{version,dir,target,payload,strings.ToLower(digest),false},nil
 	}
 	return nil,errors.New("FlowLink.exe release asset not found")
 }
