@@ -159,7 +159,7 @@ func consentFromRegistry()(servicepolicy.Consent,error){
 	if read("ElevatedWindows")==1{scopes|=servicepolicy.ElevatedWindow}
 	if read("UAC")==1{scopes|=servicepolicy.ElevationPrompt}
 	if read("LockScreen")==1{scopes|=servicepolicy.LockScreen}
-	rev:=read("Revision");if rev==0{rev=1}
+	rev:=read("Revision");if rev==0{return c,errors.New("secure input consent revision missing")}
 	c=servicepolicy.Consent{LocalAdminApproved:true,Scopes:scopes,Revision:uint64(rev)}
 	return c,nil
 }
