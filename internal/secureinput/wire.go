@@ -88,7 +88,12 @@ func DecodeRequest(b []byte)(Request,error){
 	case KindMove:
 		if r.X<0||r.X>65535||r.Y<0||r.Y>65535{return Request{},errors.New("invalid absolute cursor coordinates")}
 	case KindMouse:
-		if r.Flags==0||r.Flags&^uint32(0xC7FF)!=0{return Request{},errors.New("invalid mouse flags")}
+		const verticalWheel = 0x0800
+		const horizontalWheel = 0x1000
+		const allowedMouseFlags = 0xC7FF | verticalWheel | horizontalWheel
+		if r.Flags == 0 || r.Flags & ^uint32(allowedMouseFlags) != 0 {
+			return Request{}, errors.New("invalid mouse flags")
+		}
 	case KindKey:
 		if r.VK>255||r.Scan>255||r.WireFlags>3{return Request{},errors.New("invalid key data")}
 	case KindHealth:

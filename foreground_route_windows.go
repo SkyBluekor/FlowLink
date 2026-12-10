@@ -3,8 +3,10 @@
 package main
 
 import (
-	"flowlink/internal/secureinput"
+	"syscall"
 	"time"
+
+	"flowlink/internal/secureinput"
 )
 
 // Receiver worker owns this cache. A connection or foreground identity
@@ -19,6 +21,28 @@ var foregroundRouteValid bool
 var foregroundNeedsBroker bool
 var foregroundInputBlocked bool
 var foregroundConfirmedAfter time.Time
+var foregroundRouteWake = make(chan struct{}, 1)
+var foregroundMouseDiscardLogged bool
+
+var foregroundEventCallback = syscall.NewCallback(func(_ uintptr, _ uint32, _ uintptr, _ int32, _ int32, _ uint32, _ uint32) uintptr {
+	if connected.Load() && role.Load() == 2 {
+		select {
+		case foregroundRouteWake <- struct{}{}:
+		default:
+		}
+	}
+	return 0
+})
+
+func watchForegroundChanges() uintptr {
+	const eventSystemForeground = 0x0003
+	const winEventOutOfContext = 0
+	hook, _, _ := proc(u, "SetWinEventHook").Call(
+		eventSystemForeground, eventSystemForeground, 0, foregroundEventCallback,
+		0, 0, winEventOutOfContext,
+	)
+	return hook
+}
 
 func refreshForegroundRoute() {
 	if !desktopReady.Load() || !connected.Load() || role.Load()!=2 {
@@ -34,6 +58,7 @@ func refreshForegroundRoute() {
 	foregroundRouteValid=true
 	foregroundNeedsBroker=false
 	foregroundInputBlocked=false
+	foregroundMouseDiscardLogged=false
 	foregroundIsElevated.Store(false)
 	secureCursorValid.Store(false)
 	switch secureinput.QueryForegroundPermission(k.window) {
@@ -83,6 +108,11 @@ func skipUnconfirmedForegroundInput(item incomingInput) bool {
 		heldRelease=p.X&2!=0&&held
 	}
 	discrete:=p.T=="mouse"||p.T=="key"
-	return discardUnconfirmedInput(item.received,foregroundConfirmedAfter,discrete,heldRelease) ||
+	discard := discardUnconfirmedInput(item.received,foregroundConfirmedAfter,discrete,heldRelease) ||
 		(discrete && foregroundRouteBlocked() && !heldRelease)
+	if discard && p.T == "mouse" && !foregroundMouseDiscardLogged {
+		diagnostic("receiver mouse input discarded: foreground confirmation pending or changed")
+		foregroundMouseDiscardLogged = true
+	}
+	return discard
 }

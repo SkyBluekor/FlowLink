@@ -5,7 +5,7 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.3.5 · Windows 10/11 x64. 선택형 관리자 서비스 모드 포함. 실제 두 PC에서 UAC/잠금 화면 동작 검증 및 독립 보안 감사는 아직 필요합니다.
+> Development preview 0.3.6 · Windows 10/11 x64. 선택형 관리자 서비스 모드 포함. 실제 두 PC에서 UAC/잠금 화면 동작 검증 및 독립 보안 감사는 아직 필요합니다.
 
 ## Features / 주요 기능
 
@@ -119,3 +119,7 @@ Report bugs with sanitized diagnostic logs. Never post pairing codes, secrets or
 ### 0.3.5 — foreground permission routing
 
 Indeterminate token queries use the existing consent-checked, read-only broker probe. Cache the result by foreground window/PID and connection; discard stale discrete input during confirmation. No new privileges, scope or UAC policy changes. Windows two-PC validation remains pending.
+
+### 0.3.6 — foreground click and wheel repair
+
+Observe foreground changes before the next input event to shorten permission-confirmation delays; log discarded mouse input. Accept standard vertical/horizontal mouse wheel flags in the existing authenticated, consent-checked input service. No changes to consent scopes. Both application and service must be updated together. Two-PC physical validation remains pending.

@@ -33,6 +33,10 @@ func inputWorker() {
 		case <-inputWorkerStop:
 			return
 		case <-inputInboxRemote.wake:
+		case <-foregroundRouteWake:
+			refreshInputDesktop(false)
+			refreshForegroundRoute()
+			continue
 		case <-cursorWatchdog.C:
 			refreshInputDesktop(true)
 			refreshForegroundRoute()

@@ -1674,6 +1674,9 @@ func main() {
 		proc(u, "DestroyWindow").Call(hwnd)
 		return
 	}
+	if foregroundHook := watchForegroundChanges(); foregroundHook != 0 {
+		defer proc(u, "UnhookWinEvent").Call(foregroundHook)
+	}
 	lastMouse = cursor()
 	lastClipSeq, _, _ = clipSeq.Call()
 	proc(u, "AddClipboardFormatListener").Call(hwnd)
