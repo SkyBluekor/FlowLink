@@ -42,7 +42,7 @@ func refreshInputDesktop(force bool) {
 	privileged:=false
 	if !ready {
 		if c:=currentSecureClient();c!=nil{
-			if res,e:=c.Probe();e==nil&&res.Status==secureinput.StatusAccepted{privileged=true;rememberSecureCursor(res)}
+			if res,e:=c.Probe();e==nil&&res.Status==secureinput.StatusAccepted{privileged=true;rememberSecureCursor(res)}else if e!=nil{replaceSecureClient(nil)}
 		}
 	}
 	if desktopObserved&&ready==desktopReady.Load()&&privileged==privilegedDesktopReady.Load(){return}
