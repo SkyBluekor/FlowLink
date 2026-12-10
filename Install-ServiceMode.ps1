@@ -4,7 +4,7 @@ $source = $PSScriptRoot
 $appSource = Join-Path $source 'FlowLink.exe'
 $serviceSource = Join-Path $source 'FlowLinkService.exe'
 $updaterSource = Join-Path $source 'FlowLinkUpdate.ps1'
-foreach ($file in @($appSource, $serviceSource)) {
+foreach ($file in @($appSource, $serviceSource, $updaterSource)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing package file: $file" }
     $item = Get-Item -LiteralPath $file -Force
     if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Reparse-point package file rejected: $file" }
