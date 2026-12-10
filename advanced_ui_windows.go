@@ -49,7 +49,7 @@ func advancedStatusText(s string){if advancedStatus!=0{txt(advancedStatus,s)}}
 func refreshAdvancedSettings(){
 	if advancedHwnd==0{return}
 	s,e:=servicestatus.Query()
-	running:=e==nil&&s.State==servicestatus.Running
+	running:=e==nil&&s.HostRunning()
 	flags:=secureinput.ReadConsentFlags()
 	if e!=nil||s.State==servicestatus.Unavailable||s.State==servicestatus.Stopped{
 		advancedStatusText("서비스가 설치되어 있지 않거나 실행 중이 아닙니다.")
