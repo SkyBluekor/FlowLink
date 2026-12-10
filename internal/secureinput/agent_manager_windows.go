@@ -256,3 +256,14 @@ func (m *Manager) Ready()(bool,int){
 	for _,a:=range m.agents{if a!=nil{n++}}
 	return n>0,n
 }
+
+// AgentStatus reports the live helper processes, not merely the SCM service.
+// The Winlogon helper serves both UAC and lock/logon scopes.
+func (m *Manager) AgentStatus() (defaultReady, winlogonReady bool) {
+	if m==nil{return false,false}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if a:=m.agents["Default"];a!=nil{defaultReady=a.Alive()}
+	if a:=m.agents["Winlogon"];a!=nil{winlogonReady=a.Alive()}
+	return
+}
