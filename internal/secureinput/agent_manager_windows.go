@@ -160,6 +160,12 @@ func (a *Agent) Inject(r Request)(Response,error){
 	if _,e=io.ReadFull(a.file,out);e!=nil{return Response{},e}
 	return DecodeResponse(out)
 }
+func (a *Agent) Alive() bool {
+	a.mu.Lock();defer a.mu.Unlock()
+	if a.closed||a.process==0{return false}
+	v,_,_:=waitObject.Call(a.process,0)
+	return v==0x102
+}
 func (a *Agent) Close(){
 	a.mu.Lock();defer a.mu.Unlock()
 	if a.closed{return};a.closed=true
@@ -225,7 +231,7 @@ func (m *Manager) Sync(session uint32) error {
 	want:=desiredDesktops(uint32(consent.Scopes))
 	m.mu.RLock()
 	match:=len(want)==len(m.agents)
-	if match {for _,d:=range want{if m.agents[d]==nil{match=false;break}}}
+	if match {for _,d:=range want{a:=m.agents[d];if a==nil||!a.Alive(){match=false;break}}}
 	current:=m.session
 	m.mu.RUnlock()
 	if match&&current==session{return nil}
