@@ -1,8 +1,8 @@
 //go:build windows && amd64
 
-// FlowLinkService is a development-only local service host. It deliberately
-// has no input injection, network listener, process launching, or desktop
-// attachment. Installing a production service is not supported yet.
+// FlowLinkService is the protected local input broker. It accepts a local
+// authenticated-user pipe and launches narrowly scoped agents on approved
+// interactive desktops; it does not expose a remote network listener. Installing a production service is not supported yet.
 package main
 
 import (
