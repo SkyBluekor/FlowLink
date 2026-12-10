@@ -3,6 +3,7 @@ $serviceName = 'FlowLinkService'
 $source = $PSScriptRoot
 $appSource = Join-Path $source 'FlowLink.exe'
 $serviceSource = Join-Path $source 'FlowLinkService.exe'
+$updaterSource = Join-Path $source 'FlowLinkUpdate.ps1'
 foreach ($file in @($appSource, $serviceSource)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing package file: $file" }
     $item = Get-Item -LiteralPath $file -Force
