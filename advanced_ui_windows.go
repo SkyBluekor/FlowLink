@@ -20,6 +20,7 @@ const (
 	advClose=505
 )
 var advancedHwnd uintptr
+var lastAgentStartError string
 var advancedStatus,advancedElevatedBox,advancedUACBox,advancedLockBox,advancedInstallButton uintptr
 var advancedCallback=syscall.NewCallback(advancedWndProc)
 var shell32=syscall.NewLazyDLL("shell32.dll")
@@ -55,6 +56,10 @@ func refreshAdvancedSettings(){
 		advancedStatusText("서비스가 설치되어 있지 않거나 실행 중이 아닙니다.")
 	}else if running{
 		agents:=secureinput.ReadAgentRuntimeStatus()
+		if agents.Fresh && agents.StartError!=lastAgentStartError {
+			lastAgentStartError=agents.StartError
+			if agents.StartError!=""{diagnostic("desktop agent startup failed: "+agents.StartError)}
+		}
 		needsDefault:=flags.ElevatedWindows
 		needsWinlogon:=flags.UAC||flags.LockScreen
 		if !needsDefault&&!needsWinlogon {

@@ -108,24 +108,31 @@ func findWinlogon(session uint32)(uintptr,error){
 	}
 	return 0,errors.New("active session winlogon process not found")
 }
+// Windows command-line arguments use Windows quoting, not Go string literals.
+func agentCommandLine(exe,desktop,pipe string) string {
+	args:=[]string{exe,"--desktop-agent",desktop,pipe}
+	for i:=range args {args[i]=syscall.EscapeArg(args[i])}
+	return strings.Join(args," ")
+}
 func launchAgent(exe,desktop,pipe string,session uint32)(uintptr,error){
-	winlogon,e:=findWinlogon(session);if e!=nil{return 0,e};defer syscall.CloseHandle(syscall.Handle(winlogon))
+	winlogon,e:=findWinlogon(session);if e!=nil{return 0,fmt.Errorf("locate session process: %w",e)};defer syscall.CloseHandle(syscall.Handle(winlogon))
 	var token uintptr
 	access:=uintptr(tokenQuery|tokenDuplicateAccess|tokenAssignPrimary|tokenAdjustSession|tokenAdjustDefault)
 	ok,_,e:=tokenOpen.Call(winlogon,access,uintptr(unsafe.Pointer(&token)))
-	if ok==0{return 0,e};defer syscall.CloseHandle(syscall.Handle(token))
+	if ok==0{return 0,fmt.Errorf("open process token: %w",e)};defer syscall.CloseHandle(syscall.Handle(token))
 	var primary uintptr
 	ok,_,e=tokenDuplicate.Call(token,maximumAllowed,0,securityIdentification,tokenPrimary,uintptr(unsafe.Pointer(&primary)))
-	if ok==0{return 0,e};defer syscall.CloseHandle(syscall.Handle(primary))
+	if ok==0{return 0,fmt.Errorf("duplicate token: %w",e)};defer syscall.CloseHandle(syscall.Handle(primary))
 	var si startupInfo
 	si.CB=uint32(unsafe.Sizeof(si))
 	si.Desktop, _=syscall.UTF16PtrFromString("winsta0\\"+desktop)
-	cmd,_:=syscall.UTF16PtrFromString(fmt.Sprintf("%q --desktop-agent %s %q",exe,desktop,pipe))
+	cmd,e:=syscall.UTF16PtrFromString(agentCommandLine(exe,desktop,pipe))
+	if e!=nil{return 0,fmt.Errorf("encode agent arguments: %w",e)}
 	app,_:=syscall.UTF16PtrFromString(exe)
 	cwd,_:=syscall.UTF16PtrFromString(filepath.Dir(exe))
 	var pi processInfo
 	ok,_,e=processCreate.Call(primary,uintptr(unsafe.Pointer(app)),uintptr(unsafe.Pointer(cmd)),0,0,0,createNoWindow,0,uintptr(unsafe.Pointer(cwd)),uintptr(unsafe.Pointer(&si)),uintptr(unsafe.Pointer(&pi)))
-	if ok==0{return 0,e}
+	if ok==0{return 0,fmt.Errorf("create agent process: %w",e)}
 	if pi.Thread!=0{syscall.CloseHandle(syscall.Handle(pi.Thread))}
 	return pi.Process,nil
 }
@@ -135,7 +142,7 @@ func startAgent(exe,desktop string,session uint32)(*Agent,error){
 	// The default DACL of the LocalSystem service pipe grants SYSTEM and
 	// Administrators. Only the SYSTEM agent is expected to connect.
 	h,_,e:=createNamedPipe.Call(uintptr(unsafe.Pointer(name16)),pipeAccessDuplex,pipeTypeByte|pipeWait|pipeRejectRemote,1,4096,4096,0,0)
-	if h==^uintptr(0)||h==0{return nil,e}
+	if h==^uintptr(0)||h==0{return nil,fmt.Errorf("create local pipe: %w",e)}
 	ph:=syscall.Handle(h)
 	pid,e:=launchAgent(exe,desktop,name,session)
 	if e!=nil{syscall.CloseHandle(ph);return nil,e}

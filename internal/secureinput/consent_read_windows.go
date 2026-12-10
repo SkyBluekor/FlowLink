@@ -4,6 +4,7 @@ package secureinput
 
 import (
 	"time"
+	"syscall"
 	"unsafe"
 )
 
@@ -18,6 +19,7 @@ type AgentRuntimeStatus struct {
 	DefaultReady bool
 	WinlogonReady bool
 	Fresh bool
+	StartError string
 }
 func ReadAgentRuntimeStatus() AgentRuntimeStatus {
 	const hklm uintptr=0x80000002
@@ -35,5 +37,11 @@ func ReadAgentRuntimeStatus() AgentRuntimeStatus {
 	updated:=read("AgentStatusUpdated")
 	now:=uint32(time.Now().Unix())
 	fresh:=updated!=0&&now>=updated&&now-updated<=5
-	return AgentRuntimeStatus{DefaultReady:read("AgentDefaultReady")==1,WinlogonReady:read("AgentWinlogonReady")==1,Fresh:fresh}
+	var message [512]uint16
+	var typ uint32
+	size:=uint32(len(message)*2)
+	rc,_,_:=regQuery.Call(key,uintptr(unsafe.Pointer(utf16("AgentStartError"))),0,uintptr(unsafe.Pointer(&typ)),uintptr(unsafe.Pointer(&message[0])),uintptr(unsafe.Pointer(&size)))
+	detail:=""
+	if rc==0&&typ==1&&size<=uint32(len(message)*2){detail=syscall.UTF16ToString(message[:])}
+	return AgentRuntimeStatus{DefaultReady:read("AgentDefaultReady")==1,WinlogonReady:read("AgentWinlogonReady")==1,Fresh:fresh,StartError:detail}
 }
