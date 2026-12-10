@@ -114,19 +114,22 @@ func serviceMain(argc uint32,argv uintptr) uintptr {
 	session,_,_:=getActiveSession.Call()
 	agentManager=secureinput.NewManager(exe,uint32(session))
 	if err:=agentManager.Start();err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agents unavailable:",err)}
+	secureinput.WriteAgentRuntimeStatus(agentManager)
 	go secureinput.ServeInput(agentManager,&host,exe,stop,restartPipe)
 	go func(){
-		t:=time.NewTicker(5*time.Second);defer t.Stop()
+		t:=time.NewTicker(time.Second);defer t.Stop()
 		for{
 			select{
 			case <-stop:
-				agentManager.Close();return
+				agentManager.Close();secureinput.WriteAgentRuntimeStatus(nil);return
 			case <-restartAgents:
 				session,_,_:=getActiveSession.Call()
 				if err:=agentManager.Restart(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent restart failed:",err)}
+				secureinput.WriteAgentRuntimeStatus(agentManager)
 			case <-t.C:
 				session,_,_:=getActiveSession.Call()
 				if err:=agentManager.Sync(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent sync failed:",err)}
+				secureinput.WriteAgentRuntimeStatus(agentManager)
 			}
 		}
 	}()
