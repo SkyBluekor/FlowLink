@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -155,9 +156,17 @@ func (a *Agent) Inject(r Request)(Response,error){
 	a.mu.Lock();defer a.mu.Unlock()
 	if a.closed||a.file==nil{return Response{},errors.New("agent unavailable")}
 	b,e:=r.Encode();if e!=nil{return Response{},e}
-	if e=writeFull(a.file,b);e!=nil{return Response{},e}
+	var timedOut atomic.Bool
+	timer:=time.AfterFunc(750*time.Millisecond,func(){
+		timedOut.Store(true)
+		if a.file!=nil{_ = a.file.Close()}
+		if a.process!=0{terminateProcess.Call(a.process,1)}
+	})
+	if e=writeFull(a.file,b);e!=nil{timer.Stop();if timedOut.Load(){a.closed=true;a.file=nil};return Response{},e}
 	out:=make([]byte,ResponseSize)
-	if _,e=io.ReadFull(a.file,out);e!=nil{return Response{},e}
+	if _,e=io.ReadFull(a.file,out);e!=nil{timer.Stop();if timedOut.Load(){a.closed=true;a.file=nil};return Response{},e}
+	stopped:=timer.Stop()
+	if !stopped&&timedOut.Load(){a.closed=true;a.file=nil;return Response{},errors.New("desktop agent input timeout")}
 	return DecodeResponse(out)
 }
 func (a *Agent) Alive() bool {
