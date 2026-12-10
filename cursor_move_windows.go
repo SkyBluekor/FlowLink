@@ -38,6 +38,7 @@ func logCursorPositionMismatch(target, observed point, readOK bool, sendCount ui
 }
 
 func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
+	if foregroundRouteBlocked(){remoteMoveFailed("foreground permission unconfirmed");return false}
 	start:=time.Now()
 	axisX:=absoluteMouseAxis(target.X,r.L,r.width())
 	axisY:=absoluteMouseAxis(target.Y,r.T,r.height())
@@ -50,8 +51,8 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 			if err!=nil{dropSecureClient(c)}
 			if err==nil&&res.Status==secureinput.StatusAccepted{
 				v=1;rememberSecureCursor(res)
-			}else if !desktopReady.Load(){recordCursorFailure("secure input move",err);remoteMoveFailed("privileged input rejected");return false}
-		}else if !desktopReady.Load(){remoteMoveFailed("privileged input service unavailable");return false}
+			}else if !desktopReady.Load()||foregroundNeedsBroker{recordCursorFailure("secure input move",err);remoteMoveFailed("privileged input rejected");return false}
+		}else if !desktopReady.Load()||foregroundNeedsBroker{remoteMoveFailed("privileged input service unavailable");return false}
 	}
 	if v==0 {
 		if !desktopReady.Load(){return false}
@@ -71,7 +72,11 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 	var pos point
 	var ok bool
 	for {
-		if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}}}
+		pos,ok=readCursorPosition()
+		if ok&&cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {break}
+		// An accepted injection already returns the physical cursor position.
+		// Poll the broker only if that position is not yet confirmed.
+		if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}else if err!=nil{dropSecureClient(c)}}}
 		pos,ok=readCursorPosition()
 		if ok&&cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {break}
 		if !time.Now().Before(deadline) {break}

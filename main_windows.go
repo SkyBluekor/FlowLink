@@ -148,7 +148,7 @@ func rememberSecureCursor(r secureinput.Response){
 	secureCursorMu.Lock();secureCursor=point{r.X,r.Y};secureCursorMu.Unlock();secureCursorValid.Store(true)
 }
 func readCursorPosition() (point,bool) {
-	if (privilegedDesktopReady.Load()||foregroundIsElevated.Load())&&secureCursorValid.Load(){
+	if role.Load()==2&&(privilegedDesktopReady.Load()||foregroundIsElevated.Load())&&secureCursorValid.Load(){
 		secureCursorMu.RLock();p:=secureCursor;secureCursorMu.RUnlock();return p,true
 	}
 	var p point
@@ -987,25 +987,27 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 
 // INPUT union is 40 bytes on Windows x64. KEYBDINPUT/MOUSEINPUT share offset 8.
 func injectMouse(flags,data uint32) bool {
+	if foregroundRouteBlocked(){return false}
 	if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){
 		if c:=currentSecureClient();c!=nil{
 			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindMouse,Flags:flags,Data:data})
 			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
 			if e!=nil{dropSecureClient(c)}
-			if !desktopReady.Load(){return false}
-		}else if !desktopReady.Load(){return false}
+			if !desktopReady.Load()||foregroundNeedsBroker{return false}
+		}else if !desktopReady.Load()||foregroundNeedsBroker{return false}
 	}
 	if !desktopReady.Load(){return false}
 	return wininput.Mouse(flags,data)
 }
 func injectKey(p packet,forceUp bool) bool {
+	if foregroundRouteBlocked(){return false}
 	if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){
 		if c:=currentSecureClient();c!=nil{
 			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindKey,VK:uint16(p.A),Scan:uint16(p.B),WireFlags:uint16(p.X),ForceUp:forceUp})
 			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
 			if e!=nil{dropSecureClient(c)}
-			if !desktopReady.Load(){return false}
-		}else if !desktopReady.Load(){return false}
+			if !desktopReady.Load()||foregroundNeedsBroker{return false}
+		}else if !desktopReady.Load()||foregroundNeedsBroker{return false}
 	}
 	if !desktopReady.Load(){return false}
 	return wininput.Key(p.A,p.B,p.X,forceUp)
@@ -1359,7 +1361,6 @@ func uiTick() {
 		if h != cachedForeground || tickCount%15 == 0 {
 			var b bool
 			appName, b = activeApp()
-			foregroundIsElevated.Store(secureinput.ForegroundElevated())
 			if blocked.Swap(b) != b {
 				diagnostic(fmt.Sprintf("smart protection active=%t app=%q", b, appName))
 			}

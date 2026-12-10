@@ -62,7 +62,7 @@ func refreshInputDesktop(force bool) {
 	items:=inputInboxRemote.drain()
 	for _,item:=range items {
 		if item.epoch!=linkEpoch.Load()||!connected.Load(){continue}
-		if ready||privileged {inputInboxRemote.push(item.epoch,item.p)} else if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
+		if ready||privileged {inputInboxRemote.pushItem(item)} else if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
 	}
 }
 

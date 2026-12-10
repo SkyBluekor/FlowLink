@@ -128,4 +128,37 @@ func (c *Client) Close(){
 	c.lastHealth.Store(0)
 	if c.closed.CompareAndSwap(false,true)&&c.file!=nil{_ = c.file.Close()}
 }
-func ForegroundElevated()bool{return foregroundSurface("Default")==1}
+// ForegroundIdentity is a read-only snapshot; it never grants input permission.
+type ForegroundIdentity struct { Window uintptr; PID uint32 }
+func CurrentForeground() ForegroundIdentity {
+	h,_,_:=getForeground.Call()
+	var pid uint32
+	if h!=0 { getWindowPID.Call(h,uintptr(unsafe.Pointer(&pid))) }
+	return ForegroundIdentity{h,pid}
+}
+
+// ForegroundPermission distinguishes a successful ordinary-token query from
+// access denied (or another indeterminate query failure).
+type ForegroundPermission uint8
+const (
+	PermissionUnknown ForegroundPermission = iota
+	PermissionOrdinary
+	PermissionElevated
+)
+func QueryForegroundPermission(id ForegroundIdentity) ForegroundPermission {
+	if id.Window==0 {return PermissionOrdinary}
+	if id.PID==0 {return PermissionUnknown}
+	p,_,_:=openProcess.Call(0x1000,0,uintptr(id.PID))
+	if p==0{return PermissionUnknown}
+	defer closeHandle.Call(p)
+	var token uintptr
+	ok,_,_:=openToken.Call(p,0x0008,uintptr(unsafe.Pointer(&token)))
+	if ok==0{return PermissionUnknown}
+	defer closeHandle.Call(token)
+	var elevation tokenElevation
+	var needed uint32
+	ok,_,_=getTokenInfo.Call(token,20,uintptr(unsafe.Pointer(&elevation)),unsafe.Sizeof(elevation),uintptr(unsafe.Pointer(&needed)))
+	if ok==0{return PermissionUnknown}
+	if elevation.Elevated!=0{return PermissionElevated}
+	return PermissionOrdinary
+}

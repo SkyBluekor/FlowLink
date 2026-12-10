@@ -35,6 +35,7 @@ func inputWorker() {
 		case <-inputInboxRemote.wake:
 		case <-cursorWatchdog.C:
 			refreshInputDesktop(true)
+			refreshForegroundRoute()
 			if peerDesktopPaused.Load() && remoteOn.Load() {releaseRemote()}
 			// A cursor move can fail while the sender has stopped emitting
 			// movement packets. Recover on time, not only on the next packet.
@@ -68,6 +69,8 @@ func inputWorker() {
 					if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
 					continue
 				}
+				refreshForegroundRoute()
+				if skipUnconfirmedForegroundInput(item) {continue}
 				func(){
 					defer diagMark(&diagWorker)()
 					handleRemote(item.p)
