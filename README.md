@@ -107,3 +107,8 @@ Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA
 - This repository does not include personal pairing credentials or local runtime settings.
 
 Report bugs with sanitized diagnostic logs. Never post pairing codes, secrets or personal clipboard content. For security reports, use a private channel if available.
+
+
+### Pending 0.3.4 machine-install migration
+
+The 0.3.3 elevated updater replaces only two executables; it cannot install the revised updater or registration helper by itself. The repaired service-mode package requires a one-time explicitly approved repair install from its extracted ZIP (close FlowLink and use Install-ServiceMode.cmd). The installer preserves existing consent settings and rejects unexpected service paths/accounts rather than changing them. The new installer and updater verify the exact quoted ImagePath before starting the service. Do not publish or treat this branch as the completed 0.3.4 release: the locally verified DPI patch still needs to be supplied and integrated, and the two-PC physical checks are outstanding.

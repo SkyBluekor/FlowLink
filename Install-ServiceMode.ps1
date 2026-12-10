@@ -4,7 +4,8 @@ $source = $PSScriptRoot
 $appSource = Join-Path $source 'FlowLink.exe'
 $serviceSource = Join-Path $source 'FlowLinkService.exe'
 $updaterSource = Join-Path $source 'FlowLinkUpdate.ps1'
-foreach ($file in @($appSource, $serviceSource, $updaterSource)) {
+$registrationSource = Join-Path $source 'ServiceRegistration.ps1'
+foreach ($file in @($appSource, $serviceSource, $updaterSource, $registrationSource)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing package file: $file" }
     $item = Get-Item -LiteralPath $file -Force
     if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Reparse-point package file rejected: $file" }
@@ -20,6 +21,10 @@ if (Get-Process -Name FlowLink -ErrorAction SilentlyContinue) {
     throw 'Close FlowLink on this PC before installing service mode. Use tray > Full Exit.'
 }
 $dest = Join-Path $env:ProgramFiles 'FlowLink'
+. $registrationSource
+$serviceExe = Join-Path $dest 'FlowLinkService.exe'
+$registered = Get-ServiceRegistration $serviceName
+if ($registered) { Assert-KnownServiceRegistration $registered $serviceExe -AllowLegacyUnquoted }
 if (Test-Path -LiteralPath $dest) {
     $existing = Get-Item -LiteralPath $dest -Force
     if (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Existing FlowLink install path is a reparse point.' }
@@ -40,6 +45,7 @@ if ($service) {
 Copy-Item -LiteralPath $appSource -Destination (Join-Path $dest 'FlowLink.exe') -Force
 Copy-Item -LiteralPath $serviceSource -Destination (Join-Path $dest 'FlowLinkService.exe') -Force
 Copy-Item -LiteralPath $updaterSource -Destination (Join-Path $dest 'FlowLinkUpdate.ps1') -Force
+Copy-Item -LiteralPath $registrationSource -Destination (Join-Path $dest 'ServiceRegistration.ps1') -Force
 $registryPath = 'HKLM:\SOFTWARE\FlowLink\SecureInput'
 New-Item -Path $registryPath -Force | Out-Null
 foreach ($name in @('Enabled','ElevatedWindows','UAC','LockScreen','Revision')) {
@@ -47,17 +53,11 @@ foreach ($name in @('Enabled','ElevatedWindows','UAC','LockScreen','Revision')) 
         New-ItemProperty -Path $registryPath -Name $name -PropertyType DWord -Value $(if ($name -eq 'Revision') { 1 } else { 0 }) -Force | Out-Null
     }
 }
-$serviceExe = Join-Path $dest 'FlowLinkService.exe'
-$binPath = '"' + $serviceExe + '"'
+$binPath = Get-ExpectedServiceCommand $serviceExe
 if (-not $service) {
-    & sc.exe create $serviceName binPath= $binPath start= auto obj= LocalSystem DisplayName= 'FlowLink Privileged Input Service'
-    if ($LASTEXITCODE -ne 0) { throw 'Could not create FlowLink service.' }
-} else {
-    & sc.exe config $serviceName binPath= $binPath start= auto obj= LocalSystem
-    if ($LASTEXITCODE -ne 0) { throw 'Could not update FlowLink service configuration.' }
+    New-Service -Name $serviceName -BinaryPathName $binPath -StartupType Automatic -DisplayName 'FlowLink Privileged Input Service' -Description 'Optional, consent-controlled local input broker for FlowLink.' -ErrorAction Stop | Out-Null
 }
-& sc.exe description $serviceName 'Optional, consent-controlled local input broker for FlowLink.'
-if ($LASTEXITCODE -ne 0) { throw 'Could not set FlowLink service description.' }
+Repair-KnownServiceRegistration $serviceName $serviceExe
 Start-Service -Name $serviceName
 (Get-Service -Name $serviceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
