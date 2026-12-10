@@ -29,7 +29,7 @@ Use a trusted private LAN only. Allow TCP/UDP 47642 on the private network as ne
 
 ## Updates / 업데이트
 
-Existing ZIP installations: close FlowLink via the tray Full Exit command, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Upgrade-Installed.ps1` from this repository once (published release or Go 1.23+ for local build). This builds and replaces only the installed executable, leaving shortcuts, DPAPI pairing and settings intact. For future releases click **업데이트 확인** in the installed app. The updater downloads only the official repository release EXE, verifies GitHub's SHA-256 asset digest, prompts before replacing, and attempts rollback if startup is not confirmed. Both PCs must be updated separately; synchronized updates are not yet implemented. Preview code and Windows runtime behavior require testing.
+Per-user installs: click **업데이트 확인**; the app downloads the official EXE, verifies GitHub's SHA-256 digest, asks before replacing, and rolls back if startup fails. Service-mode installs: the same button requests administrator approval, then `FlowLinkUpdate.ps1` stops the service, verifies and replaces both app and service binaries, restarts them, and rolls back on failure. Pairing and DPAPI settings are preserved. Both PCs are updated separately. Preview code and Windows runtime behavior require testing.
 
 ## Build / 개발
 
