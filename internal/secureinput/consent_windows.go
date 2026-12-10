@@ -5,6 +5,7 @@ package secureinput
 import (
 	"errors"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
