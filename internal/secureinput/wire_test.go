@@ -15,6 +15,8 @@ func TestRequestRoundTrip(t *testing.T){
 		{Kind:KindMouse,Flags:2,Data:120,Sequence:2},
 		{Kind:KindKey,VK:65,Scan:30,WireFlags:1,Sequence:3},
 		{Kind:KindKey,VK:65,ForceUp:true,Sequence:4},
+		{Kind: KindMouse, Flags: 0x0800, Data: 120, Sequence: 5},
+		{Kind: KindMouse, Flags: 0x1000, Data: 0xffffff88, Sequence: 6},
 	}{
 		b,e:=r.Encode();if e!=nil{t.Fatal(e)}
 		got,e:=DecodeRequest(b);if e!=nil||got!=r{t.Fatalf("%+v != %+v (%v)",got,r,e)}
@@ -32,4 +34,17 @@ func TestRejectMalformedFrames(t *testing.T){
 	got,e:=DecodeResponse(resp.Encode());if e!=nil||got!=resp{t.Fatalf("%+v %v",got,e)}
 	badResp:=resp.Encode();badResp[6]=99;if _,e:=DecodeResponse(badResp);e==nil{t.Fatal("accepted unknown status")}
 	if bytes.Equal(resp.Encode(),make([]byte,ResponseSize)){t.Fatal("empty response")}
+}
+
+func TestRejectUnsupportedMouseFlags(t *testing.T) {
+	for _, flags := range []uint32{0, 0x2000, 0x10000} {
+		request := Request{Kind: KindMouse, Flags: flags, Sequence: 1}
+		frame, err := request.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DecodeRequest(frame); err == nil {
+			t.Errorf("accepted unsupported mouse flags %#x", flags)
+		}
+	}
 }
