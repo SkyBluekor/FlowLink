@@ -77,6 +77,8 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 		// An accepted injection already returns the physical cursor position.
 		// Poll the broker only if that position is not yet confirmed.
 		if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}else if err!=nil{dropSecureClient(c)}}}
+		pos,ok=readCursorPosition()
+		if ok&&cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {break}
 		if !time.Now().Before(deadline) {break}
 		time.Sleep(time.Millisecond)
 	}
