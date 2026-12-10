@@ -76,7 +76,11 @@ try {
     $swapped = $true
     Start-Service -Name 'FlowLinkService'
     Wait-Service 'Running'
-    $app = Start-Process -FilePath (Join-Path $installDir 'FlowLink.exe') -PassThru
+    $appExe = Join-Path $installDir 'FlowLink.exe'
+    Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('"' + $appExe + '"')
+    Start-Sleep -Seconds 5
+    $app = Get-Process -Name FlowLink -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $app) { throw 'Updated FlowLink did not start.' }
     Start-Sleep -Seconds 5
     $app.Refresh()
     if ($app.HasExited) { throw 'Updated FlowLink exited during startup.' }
@@ -105,7 +109,7 @@ try {
         try { Start-Service -Name 'FlowLinkService'; Wait-Service 'Running' } catch { Note ('Service rollback restart failed: ' + $_.Exception.Message) }
     }
     if (-not (Get-Process -Name FlowLink -ErrorAction SilentlyContinue)) {
-        try { Start-Process -FilePath (Join-Path $installDir 'FlowLink.exe') } catch {}
+        try { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('"' + (Join-Path $installDir 'FlowLink.exe') + '"') } catch {}
     }
     Note 'Rollback attempted; previous app and service binaries restored where possible.'
     exit 1
