@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"syscall"
 	"unsafe"
 )
@@ -57,8 +58,11 @@ func (c *Client) send(r Request)(Response,error){
 	if c.seq==0{c.seq=2}
 	r.Sequence=c.seq
 	b,e:=r.Encode();if e!=nil{return Response{},e}
-	if e=writeFull(c.file,b);e!=nil{c.closeLocked();return Response{},e}
-	out,e:=readFull(c.file,ResponseSize);if e!=nil{c.closeLocked();return Response{},e}
+	timer:=time.AfterFunc(750*time.Millisecond,func(){if c.file!=nil{_ = c.file.Close()}})
+	if e=writeFull(c.file,b);e!=nil{timer.Stop();c.closeLocked();return Response{},e}
+	out,e:=readFull(c.file,ResponseSize);if e!=nil{timer.Stop();c.closeLocked();return Response{},e}
+	stopped:=timer.Stop()
+	if !stopped{c.closeLocked();return Response{},errors.New("secure input service timeout")}
 	resp,e:=DecodeResponse(out);if e!=nil{c.closeLocked();return Response{},e}
 	if resp.Sequence!=r.Sequence{c.closeLocked();return Response{},errors.New("secure input sequence mismatch")}
 	c.last=resp
