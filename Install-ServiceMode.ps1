@@ -66,5 +66,7 @@ $shortcut.WorkingDirectory = $dest
 $shortcut.Description = 'FlowLink - PC input and clipboard sharing'
 $shortcut.IconLocation = (Join-Path $dest 'FlowLink.exe') + ',0'
 $shortcut.Save()
-Start-Process -FilePath (Join-Path $dest 'FlowLink.exe')
+$appExe = Join-Path $dest 'FlowLink.exe'
+# Launch through the existing medium-integrity Explorer shell, not from this elevated installer.
+Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('"' + $appExe + '"')
 Write-Host 'FlowLink machine install completed. Elevated-window, UAC and lock-screen scopes remain OFF until explicitly enabled in Advanced Input settings.'
