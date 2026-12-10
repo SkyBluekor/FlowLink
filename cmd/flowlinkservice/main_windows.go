@@ -1,8 +1,8 @@
 //go:build windows && amd64
 
-// FlowLinkService is a development-only local service host. It deliberately
-// has no input injection, network listener, process launching, or desktop
-// attachment. Installing a production service is not supported yet.
+// FlowLinkService is the protected local input broker. It accepts a local
+// authenticated-user pipe and launches narrowly scoped agents on approved
+// interactive desktops; it does not expose a remote network listener. Installing a production service is not supported yet.
 package main
 
 import (
@@ -114,19 +114,22 @@ func serviceMain(argc uint32,argv uintptr) uintptr {
 	session,_,_:=getActiveSession.Call()
 	agentManager=secureinput.NewManager(exe,uint32(session))
 	if err:=agentManager.Start();err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agents unavailable:",err)}
+	secureinput.WriteAgentRuntimeStatus(agentManager)
 	go secureinput.ServeInput(agentManager,&host,exe,stop,restartPipe)
 	go func(){
-		t:=time.NewTicker(5*time.Second);defer t.Stop()
+		t:=time.NewTicker(time.Second);defer t.Stop()
 		for{
 			select{
 			case <-stop:
-				agentManager.Close();return
+				agentManager.Close();secureinput.WriteAgentRuntimeStatus(nil);return
 			case <-restartAgents:
 				session,_,_:=getActiveSession.Call()
 				if err:=agentManager.Restart(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent restart failed:",err)}
+				secureinput.WriteAgentRuntimeStatus(agentManager)
 			case <-t.C:
 				session,_,_:=getActiveSession.Call()
 				if err:=agentManager.Sync(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent sync failed:",err)}
+				secureinput.WriteAgentRuntimeStatus(agentManager)
 			}
 		}
 	}()

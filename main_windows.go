@@ -527,7 +527,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			switch p.T {
 			case "ping":
 				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updatePeerDesktop(p.A);notePeerVersion(p.S)}
-				if !q.push(packet{T: "pong", N: p.N, A:desktopFeatureBits(desktopReady.Load()),S:appVersion}) {
+				if !q.push(packet{T: "pong", N: p.N, A:desktopFeatureBits(desktopReady.Load(),privilegedDesktopReady.Load()),S:appVersion}) {
 					return
 				}
 			case "pong":
@@ -569,7 +569,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			return
 		case <-ping.C:
 			if time.Now().UnixNano()-lastPeer.Load()>int64(time.Second){updateFileRate(0)}
-			if e := diagnosticWritePacket(c, packet{T: "ping", N: time.Now().UnixNano(), A:desktopFeatureBits(desktopReady.Load()),S:appVersion}); e != nil {
+			if e := diagnosticWritePacket(c, packet{T: "ping", N: time.Now().UnixNano(), A:desktopFeatureBits(desktopReady.Load(),privilegedDesktopReady.Load()),S:appVersion}); e != nil {
 				return
 			}
 		case <-tick.C:

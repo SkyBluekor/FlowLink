@@ -19,3 +19,9 @@
 
 ## Install / remove
 Extract the full Windows ZIP. On the PC that receives remote mouse/keyboard input, run `Install-ServiceMode.cmd` and approve the Windows administrator prompt. Then open tray > 고급 입력 제어 and enable only the required scopes. To remove, run `Remove-ServiceMode.cmd`. The regular per-user `Install.cmd` remains available when service mode is not wanted.
+
+## 0.3.1 secure desktop handoff correction
+
+- The app's peer-availability heartbeat previously used only Default-desktop readiness. During a consented UAC/Winlogon transition this advertised the receiver as paused even when the privileged agent had passed its live probe. The sender therefore refused the handoff. Heartbeats now consider either ordinary-desktop readiness or a successful privileged-agent probe.
+- The service reconciles helper processes every second and publishes live Default/Winlogon process readiness to the protected runtime status registry values. Advanced Input polls this status and distinguishes an SCM-running service from a ready desktop agent.
+- This addresses the confirmed availability-advertisement defect. It does not replace physical two-PC verification of UAC approve/cancel, lock/unlock, disconnection, and game/clipboard regression behavior.

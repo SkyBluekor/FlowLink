@@ -13,10 +13,11 @@ func TestOrdinaryDesktop(t *testing.T) {
 }
 
 func TestDesktopAvailabilityFeature(t *testing.T) {
-	if peerDesktopUnavailable(desktopFeatureBits(true)) {t.Fatal("ordinary desktop paused")}
-	if !peerDesktopUnavailable(desktopFeatureBits(false)) {t.Fatal("unavailable desktop not advertised")}
+	if peerDesktopUnavailable(desktopFeatureBits(true,false)) {t.Fatal("ordinary desktop paused")}
+	if peerDesktopUnavailable(desktopFeatureBits(false,true)) {t.Fatal("consented secure desktop incorrectly advertised as paused")}
+	if !peerDesktopUnavailable(desktopFeatureBits(false,false)) {t.Fatal("unavailable desktop not advertised")}
 	if peerDesktopUnavailable(featureImageClipboard) {t.Fatal("legacy peer falsely paused")}
-	if desktopFeatureBits(false)&featureImageClipboard==0 {t.Fatal("image feature lost")}
+	if desktopFeatureBits(false,false)&featureImageClipboard==0 {t.Fatal("image feature lost")}
 }
 
 func TestDesktopHandoffAllowed(t *testing.T) {

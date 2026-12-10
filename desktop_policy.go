@@ -10,9 +10,12 @@ func ordinaryDesktop(name string, readable bool) bool {
 	return readable && strings.EqualFold(name, "Default")
 }
 
-func desktopFeatureBits(ready bool) uint32 {
+func desktopFeatureBits(ordinaryReady, privilegedReady bool) uint32 {
 	bits := featureImageClipboard
-	if !ready { bits |= featureDesktopPaused }
+	// A UAC/Winlogon desktop is available when the consented privileged
+	// agent has passed its live probe, even though the ordinary desktop is
+	// intentionally unavailable to the medium-integrity app.
+	if !ordinaryReady && !privilegedReady { bits |= featureDesktopPaused }
 	return bits
 }
 

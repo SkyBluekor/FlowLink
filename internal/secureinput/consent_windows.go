@@ -5,6 +5,7 @@ package secureinput
 import (
 	"errors"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -83,4 +84,21 @@ func ConfirmConsent(scope,value string)bool{
 	message+="\n\n신뢰하는 PC와 연결된 경우에만 허용하세요. 계속할까요?"
 	result,_,_:=consentMessage.Call(0,uintptr(unsafe.Pointer(utf16(message))),uintptr(unsafe.Pointer(utf16(title))),0x34)
 	return result==6
+}
+
+func WriteAgentRuntimeStatus(manager *Manager) {
+	var d,w uint32
+	if manager!=nil {
+		dr,wr:=manager.AgentStatus()
+		if dr {d=1};if wr {w=1}
+	}
+	const hklm uintptr=0x80000002
+	const keySetValue=0x0002
+	var key uintptr;var disposition uint32
+	r,_,_:=consentRegCreate.Call(hklm,uintptr(unsafe.Pointer(utf16(`SOFTWARE\FlowLink\SecureInput`))),0,0,0,keySetValue,0,uintptr(unsafe.Pointer(&key)),uintptr(unsafe.Pointer(&disposition)))
+	if r!=0{return}
+	defer consentRegClose.Call(key)
+	_ = setRegistryDWORD(key,"AgentDefaultReady",d)
+	_ = setRegistryDWORD(key,"AgentWinlogonReady",w)
+	_ = setRegistryDWORD(key,"AgentStatusUpdated",uint32(time.Now().Unix()))
 }
