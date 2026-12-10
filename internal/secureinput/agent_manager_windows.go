@@ -171,10 +171,17 @@ func (a *Agent) Close(){
 	}
 }
 func NewManager(exe string,session uint32)*Manager{return &Manager{agents:map[string]*Agent{},exe:exe,session:session}}
+func desiredDesktops(scopes uint32) []string {
+	var out []string
+	if scopes&uint32(1<<0)!=0 {out=append(out,"Default")}
+	if scopes&(uint32(1<<1)|uint32(1<<2))!=0 {out=append(out,"Winlogon")}
+	return out
+}
 func (m *Manager) Start()error{
 	m.mu.Lock();defer m.mu.Unlock()
 	if !protectedInstall(m.exe){return errors.New("service executable must be in protected Program Files\\FlowLink")}
-	for _,d:=range []string{"Default","Winlogon"}{
+	consent,e:=consentFromRegistry();if e!=nil{return e}
+	for _,d:=range desiredDesktops(uint32(consent.Scopes)){
 		if _,ok:=m.agents[d];ok{continue}
 		a,e:=startAgent(m.exe,d,m.session)
 		if e!=nil{
@@ -213,9 +220,20 @@ func (m *Manager) Restart(session uint32)error{
 	return m.Start()
 }
 
+func (m *Manager) Sync(session uint32) error {
+	consent,e:=consentFromRegistry();if e!=nil{return e}
+	want:=desiredDesktops(uint32(consent.Scopes))
+	m.mu.RLock()
+	match:=len(want)==len(m.agents)
+	if match {for _,d:=range want{if m.agents[d]==nil{match=false;break}}}
+	current:=m.session
+	m.mu.RUnlock()
+	if match&&current==session{return nil}
+	return m.Restart(session)
+}
 func (m *Manager) Ready()(bool,int){
 	m.mu.RLock();defer m.mu.RUnlock()
 	n:=0
 	for _,a:=range m.agents{if a!=nil{n++}}
-	return n==2,n
+	return n>0,n
 }
