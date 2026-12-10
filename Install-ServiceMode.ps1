@@ -24,6 +24,9 @@ if (Test-Path -LiteralPath $dest) {
     if (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Existing FlowLink install path is a reparse point.' }
 }
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
+# Remove stale explicit grants from any previous machine install before granting the protected ACL.
+& icacls.exe $dest /reset /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not reset stale FlowLink install permissions.' }
 & icacls.exe $dest /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not protect the FlowLink install directory.' }
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
