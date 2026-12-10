@@ -47,7 +47,7 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 		if c:=currentSecureClient();c!=nil{
 			res,err:=c.Inject(secureinput.Request{Kind:secureinput.KindMove,X:axisX,Y:axisY})
 			e=err
-			if err!=nil{replaceSecureClient(nil)}
+			if err!=nil{dropSecureClient(c)}
 			if err==nil&&res.Status==secureinput.StatusAccepted{
 				v=1;rememberSecureCursor(res)
 			}else if !desktopReady.Load(){recordCursorFailure("secure input move",err);remoteMoveFailed("privileged input rejected");return false}
