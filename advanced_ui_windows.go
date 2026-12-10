@@ -70,8 +70,10 @@ func refreshAdvancedSettings(){
 			advancedStatusText("관리자 앱 입력 에이전트 시작 실패 · 진단 필요")
 		}else if needsWinlogon&&!agents.WinlogonReady {
 			advancedStatusText("UAC/잠금 화면 에이전트 시작 실패 · 진단 필요")
+		}else if !brokerHealthy(){
+			advancedStatusText("입력 에이전트 실행 중 · 브로커 연결 대기")
 		}else{
-			advancedStatusText("서비스 및 승인된 입력 에이전트 준비됨")
+			advancedStatusText("브로커 연결 및 입력 에이전트 준비됨")
 		}
 	}else{
 		advancedStatusText("서비스 상태: "+s.String())

@@ -216,6 +216,12 @@ func serveClient(h uintptr,id clientIdentity,manager *Manager,host *servicestate
 	for{
 		b,e=readFull(f,RequestSize);if e!=nil{return}
 		req,e:=DecodeRequest(b);if e!=nil{return}
+		// Liveness is deliberately separate from permission checks and input.
+		// It neither creates a grant nor contacts an input agent.
+		if req.Kind==KindHealth {
+			if writeFull(f,(Response{Status:StatusAccepted,Sequence:req.Sequence}).Encode())!=nil{return}
+			continue
+		}
 		now:=time.Now()
 		consent,e:=consentFromRegistry()
 		if e!=nil||!consent.LocalAdminApproved||consent.Scopes==0{

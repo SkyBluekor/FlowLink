@@ -75,7 +75,7 @@ func diagnosticWatchdog() {
 			label:=s.String()
 			if e!=nil {label="query_failed"}
 			if label!=lastServiceStatus {
-				diagnostic("preview service status="+label+" privileged_input=unsupported")
+				diagnostic("service status="+label)
 				lastServiceStatus=label
 			}
 		}

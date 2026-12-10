@@ -87,11 +87,62 @@ func screen() rect {
 	return rect{int32(a), int32(b), int32(a) + int32(c), int32(b) + int32(d)}
 }
 func currentSecureClient()*secureinput.Client{secureClientMu.RLock();defer secureClientMu.RUnlock();return secureClient}
-func replaceSecureClient(c *secureinput.Client){
-	secureClientMu.Lock();old:=secureClient;secureClient=c;secureClientMu.Unlock()
+func installSecureClient(c *secureinput.Client,gen,epoch uint64)bool{
+	secureClientMu.Lock()
+	if !still(gen)||linkEpoch.Load()!=epoch||!connected.Load()||role.Load()!=2{
+		secureClientMu.Unlock();c.Close();return false
+	}
+	old:=secureClient;secureClient=c;secureClientEpoch=epoch
+	secureClientMu.Unlock()
+	if old!=nil&&old!=c{old.Close()}
+	return true
+}
+func dropSecureClient(c *secureinput.Client){
+	secureClientMu.Lock()
+	if secureClient==c{secureClient=nil;secureClientEpoch=0}
+	secureClientMu.Unlock()
+	if c!=nil{c.Close()}
+}
+func closeSecureClient(){
+	secureClientMu.Lock();old:=secureClient;secureClient=nil;secureClientEpoch=0;secureClientMu.Unlock()
 	if old!=nil{old.Close()}
 }
-func closeSecureClient(){replaceSecureClient(nil)}
+func closeSecureClientForEpoch(epoch uint64){
+	secureClientMu.Lock()
+	var old *secureinput.Client
+	if secureClientEpoch==epoch{old=secureClient;secureClient=nil;secureClientEpoch=0}
+	secureClientMu.Unlock()
+	if old!=nil{old.Close()}
+}
+func brokerHealthy()bool{
+	c:=currentSecureClient()
+	return connected.Load()&&role.Load()==2&&c!=nil&&c.Healthy()
+}
+func monitorSecureBroker(peerHash [32]byte,gen,epoch uint64,done <-chan struct{}){
+	t:=time.NewTicker(2*time.Second);defer t.Stop()
+	lastFailure:=""
+	for{
+		select{case <-done:return;default:}
+		if !still(gen)||epoch!=linkEpoch.Load()||!connected.Load(){return}
+		var err error
+		if sc:=currentSecureClient();sc!=nil{
+			if err=sc.Health();err!=nil{dropSecureClient(sc)}
+		}else{
+			var sc *secureinput.Client
+			sc,err=secureinput.Open(peerHash,epoch)
+			if err==nil{
+				select{case <-done:sc.Close();return;default:}
+				if !installSecureClient(sc,gen,epoch){return}
+				diagnostic("privileged input broker authenticated and health verified")
+			}
+		}
+		if err!=nil{
+			msg:=err.Error()
+			if msg!=lastFailure{diagnostic("privileged input broker unavailable: "+msg);lastFailure=msg}
+		}else{lastFailure=""}
+		select{case <-done:return;case <-t.C:}
+	}
+}
 func rememberSecureCursor(r secureinput.Response){
 	if r.Status!=secureinput.StatusAccepted{return}
 	secureCursorMu.Lock();secureCursor=point{r.X,r.Y};secureCursorMu.Unlock();secureCursorValid.Store(true)
@@ -201,6 +252,7 @@ var foregroundIsElevated atomic.Bool
 var privilegedDesktopReady atomic.Bool
 var secureClientMu sync.RWMutex
 var secureClient *secureinput.Client
+var secureClientEpoch uint64 // protected by secureClientMu
 var secureCursorMu sync.RWMutex
 var secureCursor point
 var secureCursorValid atomic.Bool
@@ -470,22 +522,6 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	fileLinkDone = done
 	sessionMu.Unlock()
 	epoch := linkEpoch.Add(1)
-	if rl==2 {
-		peerHash:=sha256.Sum256([]byte(peer.Secret))
-		if sc,e:=secureinput.Open(peerHash,epoch);e==nil{replaceSecureClient(sc);diagnostic("privileged input broker connected")}else{replaceSecureClient(nil);diagnostic("privileged input broker unavailable")}
-		go func(){
-			t:=time.NewTicker(5*time.Second);defer t.Stop()
-			for{
-				select{
-				case <-done:return
-				case <-t.C:
-					if currentSecureClient()!=nil{continue}
-					sc,e:=secureinput.Open(peerHash,epoch)
-					if e==nil{replaceSecureClient(sc);diagnostic("privileged input broker reconnected")}
-				}
-			}
-		}()
-	}
 	peerClipboardFeatures.Store(0)
 	peerDesktopPaused.Store(false)
 	peerVersion.Store("")
@@ -501,7 +537,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	end := func() { once.Do(func() { close(done); c.Close() }) }
 	defer func() {
 		end()
-		if rl==2 {closeSecureClient();privilegedDesktopReady.Store(false);secureCursorValid.Store(false)}
+		if rl==2 {closeSecureClientForEpoch(epoch);if epoch==linkEpoch.Load(){privilegedDesktopReady.Store(false);secureCursorValid.Store(false)}}
 		if still(gen) {
 			connected.Store(false)
 			inputInboxRemote.signal()
@@ -509,6 +545,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			post.Call(hwnd, wmApp+1, 0, 0)
 		}
 	}()
+	if rl==2 {go monitorSecureBroker(sha256.Sum256([]byte(peer.Secret)),gen,epoch,done)}
 	go func() {
 		defer end()
 		for {
@@ -954,7 +991,7 @@ func injectMouse(flags,data uint32) bool {
 		if c:=currentSecureClient();c!=nil{
 			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindMouse,Flags:flags,Data:data})
 			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
-			if e!=nil{replaceSecureClient(nil)}
+			if e!=nil{dropSecureClient(c)}
 			if !desktopReady.Load(){return false}
 		}else if !desktopReady.Load(){return false}
 	}
@@ -966,7 +1003,7 @@ func injectKey(p packet,forceUp bool) bool {
 		if c:=currentSecureClient();c!=nil{
 			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindKey,VK:uint16(p.A),Scan:uint16(p.B),WireFlags:uint16(p.X),ForceUp:forceUp})
 			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
-			if e!=nil{replaceSecureClient(nil)}
+			if e!=nil{dropSecureClient(c)}
 			if !desktopReady.Load(){return false}
 		}else if !desktopReady.Load(){return false}
 	}

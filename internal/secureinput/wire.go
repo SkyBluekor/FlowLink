@@ -16,6 +16,7 @@ const (
 	KindMouse uint16 = 2
 	KindKey uint16 = 3
 	KindProbe uint16 = 4
+	KindHealth uint16 = 5 // broker-only read-only liveness; never an input grant
 	StatusDenied uint16 = 0
 	StatusAccepted uint16 = 1
 	StatusInactive uint16 = 2
@@ -57,7 +58,7 @@ func DecodeHello(b []byte)(Hello,error){
 	return h,nil
 }
 func (r Request) Encode()([]byte,error){
-	if r.Kind<KindMove||r.Kind>KindProbe{return nil,errors.New("invalid secure input request")}
+	if r.Kind<KindMove||r.Kind>KindHealth{return nil,errors.New("invalid secure input request")}
 	b:=make([]byte,RequestSize)
 	binary.LittleEndian.PutUint32(b[0:4],Magic)
 	binary.LittleEndian.PutUint16(b[4:6],Version)
@@ -78,7 +79,7 @@ func DecodeRequest(b []byte)(Request,error){
 	var r Request
 	if len(b)!=RequestSize||binary.LittleEndian.Uint32(b[:4])!=Magic||binary.LittleEndian.Uint16(b[4:6])!=Version{return r,errors.New("invalid secure input request")}
 	r.Kind=binary.LittleEndian.Uint16(b[6:8])
-	if r.Kind<KindMove||r.Kind>KindProbe||b[30]>1||b[31]!=0{return Request{},errors.New("invalid secure input fields")}
+	if r.Kind<KindMove||r.Kind>KindHealth||b[30]>1||b[31]!=0{return Request{},errors.New("invalid secure input fields")}
 	r.Flags=binary.LittleEndian.Uint32(b[8:12]);r.Data=binary.LittleEndian.Uint32(b[12:16])
 	r.X=int32(binary.LittleEndian.Uint32(b[16:20]));r.Y=int32(binary.LittleEndian.Uint32(b[20:24]))
 	r.VK=binary.LittleEndian.Uint16(b[24:26]);r.Scan=binary.LittleEndian.Uint16(b[26:28]);r.WireFlags=binary.LittleEndian.Uint16(b[28:30]);r.ForceUp=b[30]==1;r.Sequence=binary.LittleEndian.Uint64(b[32:40]);r.AllowedScopes=binary.LittleEndian.Uint32(b[40:44])
@@ -90,6 +91,8 @@ func DecodeRequest(b []byte)(Request,error){
 		if r.Flags==0||r.Flags&^uint32(0xC7FF)!=0{return Request{},errors.New("invalid mouse flags")}
 	case KindKey:
 		if r.VK>255||r.Scan>255||r.WireFlags>3{return Request{},errors.New("invalid key data")}
+	case KindHealth:
+		if r.Flags!=0||r.Data!=0||r.X!=0||r.Y!=0||r.VK!=0||r.Scan!=0||r.WireFlags!=0||r.ForceUp||r.AllowedScopes!=0{return Request{},errors.New("invalid health request")}
 	}
 	return r,nil
 }
