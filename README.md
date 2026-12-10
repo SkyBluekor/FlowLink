@@ -109,6 +109,9 @@ Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA
 Report bugs with sanitized diagnostic logs. Never post pairing codes, secrets or personal clipboard content. For security reports, use a private channel if available.
 
 
-### Pending 0.3.4 machine-install migration
+### 0.3.4 — service path and cursor DPI corrections
 
-The 0.3.3 elevated updater replaces only two executables; it cannot install the revised updater or registration helper by itself. The repaired service-mode package requires a one-time explicitly approved repair install from its extracted ZIP (close FlowLink and use Install-ServiceMode.cmd). The installer preserves existing consent settings and rejects unexpected service paths/accounts rather than changing them. The new installer and updater verify the exact quoted ImagePath before starting the service. Do not publish or treat this branch as the completed 0.3.4 release: the locally verified DPI patch still needs to be supplied and integrated, and the two-PC physical checks are outstanding.
+- Integrate the exact physical-pixel cursor/DPI patch verified locally by the owner at 125% display scaling.
+- Preserve and verify the quoted fixed service executable path during machine installation and subsequent updates using the new installer and updater.
+- Existing 0.3.3 machine installations with the already-corrected quoted path can update both binaries using the existing in-app updater. The legacy updater does not replace scripts: to install the new updater/helper, or repair an unquoted service registration, use the 0.3.4 ZIP and explicitly approved one-time service-mode repair installation. Existing consent values are preserved; unexpected service registrations are rejected.
+- The owner's local verification covered UAC pointer movement, not clicks, keyboard or mixed-DPI monitors. The integrated release still needs a physical upgrade check. Service mode remains an unsigned development preview; independent security review is outstanding.
