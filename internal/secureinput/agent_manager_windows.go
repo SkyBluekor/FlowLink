@@ -157,16 +157,20 @@ func (a *Agent) Inject(r Request)(Response,error){
 	if a.closed||a.file==nil{return Response{},errors.New("agent unavailable")}
 	b,e:=r.Encode();if e!=nil{return Response{},e}
 	var timedOut atomic.Bool
+	file,process:=a.file,a.process
+	expired:=make(chan struct{})
 	timer:=time.AfterFunc(750*time.Millisecond,func(){
 		timedOut.Store(true)
-		if a.file!=nil{_ = a.file.Close()}
-		if a.process!=0{terminateProcess.Call(a.process,1)}
+		_ = file.Close()
+		if process!=0{terminateProcess.Call(process,1)}
+		close(expired)
 	})
-	if e=writeFull(a.file,b);e!=nil{timer.Stop();if timedOut.Load(){a.closed=true;a.file=nil};return Response{},e}
+	if e=writeFull(file,b);e!=nil{if !timer.Stop(){<-expired};if timedOut.Load(){a.closed=true;a.file=nil};return Response{},e}
 	out:=make([]byte,ResponseSize)
-	if _,e=io.ReadFull(a.file,out);e!=nil{timer.Stop();if timedOut.Load(){a.closed=true;a.file=nil};return Response{},e}
+	if _,e=io.ReadFull(file,out);e!=nil{if !timer.Stop(){<-expired};if timedOut.Load(){a.closed=true;a.file=nil};return Response{},e}
 	stopped:=timer.Stop()
-	if !stopped&&timedOut.Load(){a.closed=true;a.file=nil;return Response{},errors.New("desktop agent input timeout")}
+	if !stopped{<-expired}
+	if timedOut.Load(){a.closed=true;a.file=nil;return Response{},errors.New("desktop agent input timeout")}
 	return DecodeResponse(out)
 }
 func (a *Agent) Alive() bool {
@@ -177,7 +181,7 @@ func (a *Agent) Alive() bool {
 }
 func (a *Agent) Close(){
 	a.mu.Lock();defer a.mu.Unlock()
-	if a.closed{return};a.closed=true
+	if a.closed{if a.process!=0{syscall.CloseHandle(syscall.Handle(a.process));a.process=0};return};a.closed=true
 	if a.file!=nil{_ = a.file.Close();a.file=nil}
 	if a.process!=0{
 		wait,_,_:=waitObject.Call(a.process,3000)
