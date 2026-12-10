@@ -5,7 +5,7 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.3.0 · Windows 10/11 x64. 선택형 관리자 서비스 모드 포함. 실제 두 PC에서 UAC/잠금 화면 동작 검증 및 독립 보안 감사는 아직 필요합니다.
+> Development preview 0.3.1 · Windows 10/11 x64. 선택형 관리자 서비스 모드 포함. 실제 두 PC에서 UAC/잠금 화면 동작 검증 및 독립 보안 감사는 아직 필요합니다.
 
 ## Features / 주요 기능
 
@@ -23,7 +23,7 @@
 2. Build the app or download the Windows ZIP from a published release when available. Extract the entire archive, then run `Install.cmd` on both PCs.
 3. On the receiving PC, start receiving and copy its pairing code. Enter it on the primary PC and connect. Choose the receiving PC's screen position.
 4. Optional: on the PC that receives remote mouse/keyboard input, run `Install-ServiceMode.cmd` from the extracted ZIP. This installs the protected Program Files app and LocalSystem service after UAC approval. Open tray > **고급 입력 제어** and enable only the scopes you explicitly want. UAC and lock-screen scopes remain off by default. To remove it, run `Remove-ServiceMode.cmd`.
-4. Keep the code private. Minimize or close to the tray; use Full Exit to shut down.
+5. Keep the code private. Minimize or close to the tray; use Full Exit to shut down.
 
 Use a trusted private LAN only. Allow TCP/UDP 47642 on the private network as needed. Never expose the listener to the internet. See [the Korean user guide](README.txt) for detailed instructions and limitations.
 
@@ -45,6 +45,12 @@ Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Wi
 
 Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA%\FlowLink\diagnostics.log` and `diagnostics.log.1` (approximately 4 MiB each). A background watchdog samples every second and records periodic snapshots every five seconds, and faster during detected stalls. The tray menu includes **멈춤 진단 기록** and **진단 로그 폴더**. Provide both PCs' logs after a freeze. Snapshots contain aggregate input counters, queue depth, control state, RTT, UI/clipboard/transport/receiver work duration, cursor failures, active file transfer count, CPU load and available RAM. Only when cursor placement cannot be confirmed, a diagnostic event records requested/observed cursor coordinates, virtual-screen/clip rectangles and the foreground process name; normal mouse movement and keystroke values, clipboard contents, file names and pairing codes are not logged. Movement coalescing means queued/sent/processed counts are not directly comparable packet-for-packet. A full process or OS hang may prevent recording until recovery. GPU utilization is not sampled.
 
+## 0.3.1 changes — secure desktop handoff hotfix
+
+- Correctly advertise an approved, live Winlogon/UAC input agent as available to the paired controller. Previously the heartbeat incorrectly marked every non-Default desktop as paused even when the privileged agent had accepted its probe; this prevented the controller from handing off input.
+- Refresh consented Default/Winlogon helper processes every second and expose their actual process readiness in Advanced Input. The UI no longer treats SCM service-running state alone as proof that the desktop agents are ready.
+- Add regression tests for ordinary, consented secure, and unavailable desktop availability.
+
 ## 0.3.0 changes — optional privileged input preview
 
 - Separate Windows SCM service and SYSTEM desktop agents for the Default and Winlogon desktops.
@@ -53,12 +59,12 @@ Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA
 - Service mode is optional and only needed on the PC receiving remote input. Install/remove scripts use a protected Program Files directory and keep the desktop app at normal user integrity.
 - Windows CI builds the app and service, tests SCM start/stop/restart and checks that absent/invalid service artifacts are rejected. Real two-PC UAC, lock/unlock, disconnect, game and clipboard regression tests are still required. This is an unsigned development preview, not a security-audited product.
 
-## 0.2.7 changes — desktop transition groundwork
+## Historical 0.2.7 changes — desktop transition groundwork
 
 - Read-only input desktop detection, fail-closed on an inaccessible or non-default desktop (UAC/lock-screen transitions).
 - Keep the authenticated connection alive while pausing remote input, returning control, dropping stale handoff input and canceling deferred paste. The normal screen requires a fresh boundary crossing after recovery.
 - Compact status in the existing connection panel; no additional main-screen controls. Compatible availability hint in existing ping/pong messages; both peers should update.
-- This release does NOT provide remote control of UAC, the lock screen, or elevated apps beyond normal Windows permissions. Privileged service mode remains a separate security-sensitive milestone; see [design and validation gates](docs/desktop-service-plan.md).
+- At 0.2.7, remote UAC/lock-screen/elevated-app control was not implemented. This was superseded by the optional service-mode preview introduced in 0.3.0; real-device verification remains required.
 
 ## 0.2.6 changes
 
