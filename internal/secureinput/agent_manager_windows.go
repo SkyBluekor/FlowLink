@@ -165,9 +165,9 @@ func (a *Agent) Inject(r Request)(Response,error){
 		if process!=0{terminateProcess.Call(process,1)}
 		close(expired)
 	})
-	if e=writeFull(file,b);e!=nil{if !timer.Stop(){<-expired};if timedOut.Load(){a.closed=true;a.file=nil};return Response{},e}
+	if e=writeFull(file,b);e!=nil{if !timer.Stop(){<-expired};a.closed=true;a.file=nil;terminateProcess.Call(process,1);return Response{},e}
 	out:=make([]byte,ResponseSize)
-	if _,e=io.ReadFull(file,out);e!=nil{if !timer.Stop(){<-expired};if timedOut.Load(){a.closed=true;a.file=nil};return Response{},e}
+	if _,e=io.ReadFull(file,out);e!=nil{if !timer.Stop(){<-expired};a.closed=true;a.file=nil;terminateProcess.Call(process,1);return Response{},e}
 	stopped:=timer.Stop()
 	if !stopped{<-expired}
 	if timedOut.Load(){a.closed=true;a.file=nil;return Response{},errors.New("desktop agent input timeout")}
@@ -218,7 +218,7 @@ func (m *Manager) Inject(r Request,allowedScopes uint32)(Response,error){
 	// The Default agent is checked first; it reports inactive on Winlogon.
 	for _,d:=range []string{"Default","Winlogon"}{
 		a:=m.agents[d];if a==nil{continue}
-		res,e:=a.Inject(r);if e!=nil{return Response{},e}
+		res,e:=a.Inject(r);if e!=nil{continue}
 		if res.Status!=StatusInactive{return res,nil}
 	}
 	return Response{Status:StatusInactive,Sequence:r.Sequence},nil
