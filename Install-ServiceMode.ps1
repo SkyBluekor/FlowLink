@@ -39,6 +39,7 @@ if ($service) {
 }
 Copy-Item -LiteralPath $appSource -Destination (Join-Path $dest 'FlowLink.exe') -Force
 Copy-Item -LiteralPath $serviceSource -Destination (Join-Path $dest 'FlowLinkService.exe') -Force
+Copy-Item -LiteralPath $updaterSource -Destination (Join-Path $dest 'FlowLinkUpdate.ps1') -Force
 $registryPath = 'HKLM:\SOFTWARE\FlowLink\SecureInput'
 New-Item -Path $registryPath -Force | Out-Null
 foreach ($name in @('Enabled','ElevatedWindows','UAC','LockScreen','Revision')) {
