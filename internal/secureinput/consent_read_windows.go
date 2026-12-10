@@ -2,7 +2,10 @@
 
 package secureinput
 
-import "time"
+import (
+	"time"
+	"unsafe"
+)
 
 type ConsentFlags struct {Installed bool; ElevatedWindows bool; UAC bool; LockScreen bool}
 func ReadConsentFlags()ConsentFlags{
