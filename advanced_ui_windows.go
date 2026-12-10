@@ -54,7 +54,20 @@ func refreshAdvancedSettings(){
 	if e!=nil||s.State==servicestatus.Unavailable||s.State==servicestatus.Stopped{
 		advancedStatusText("서비스가 설치되어 있지 않거나 실행 중이 아닙니다.")
 	}else if running{
-		advancedStatusText("서비스 실행 중 · 동의한 화면에만 입력을 전달합니다.")
+		agents:=secureinput.ReadAgentRuntimeStatus()
+		needsDefault:=flags.ElevatedWindows
+		needsWinlogon:=flags.UAC||flags.LockScreen
+		if !needsDefault&&!needsWinlogon {
+			advancedStatusText("서비스 실행 중 · 입력 권한이 모두 꺼져 있습니다.")
+		}else if !agents.Fresh {
+			advancedStatusText("서비스 실행 중 · 입력 에이전트 상태 확인 중…")
+		}else if needsDefault&&!agents.DefaultReady {
+			advancedStatusText("관리자 앱 입력 에이전트 시작 실패 · 진단 필요")
+		}else if needsWinlogon&&!agents.WinlogonReady {
+			advancedStatusText("UAC/잠금 화면 에이전트 시작 실패 · 진단 필요")
+		}else{
+			advancedStatusText("서비스 및 승인된 입력 에이전트 준비됨")
+		}
 	}else{
 		advancedStatusText("서비스 상태: "+s.String())
 	}
@@ -94,6 +107,7 @@ func showAdvancedSettings(){
 	advControl("BUTTON","닫기",0x00010000,302,286,112,34,advClose)
 	proc(u,"ShowWindow").Call(advancedHwnd,5)
 	proc(u,"UpdateWindow").Call(advancedHwnd)
+	proc(u,"SetTimer").Call(advancedHwnd,1,1000,0)
 	refreshAdvancedSettings()
 }
 func applyAdvancedConsent(scope string,control uintptr){
@@ -152,7 +166,11 @@ func advancedWndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
 		}
 	case wmClose:
 		proc(u,"DestroyWindow").Call(h);return 0
+	case 0x0113:
+		refreshAdvancedSettings()
+		return 0
 	case wmDestroy:
+		proc(u,"KillTimer").Call(h,1)
 		advancedHwnd=0
 		return 0
 	}
