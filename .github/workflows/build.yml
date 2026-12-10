@@ -37,7 +37,7 @@ jobs:
         run: ./tools/Test-ServiceLifecycle.ps1
       - shell: pwsh
         run: |
-          Compress-Archive -Path FlowLink.exe,FlowLinkService.exe,Install.cmd,Install.ps1,Uninstall.cmd,Uninstall.ps1,Install-ServiceMode.cmd,Install-ServiceMode.ps1,Remove-ServiceMode.cmd,Remove-ServiceMode.ps1,README.txt,FlowLink-icon.png -DestinationPath FlowLink-Windows-x64.zip
+          Compress-Archive -Path FlowLink.exe,FlowLinkService.exe,Install.cmd,Install.ps1,Uninstall.cmd,Uninstall.ps1,Install-ServiceMode.cmd,Install-ServiceMode.ps1,Remove-ServiceMode.cmd,Remove-ServiceMode.ps1,README.txt,README.md,docs,FlowLink-icon.png -DestinationPath FlowLink-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: FlowLink-Windows-x64
