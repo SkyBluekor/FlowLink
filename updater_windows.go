@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 const idUpdate = 118
@@ -46,6 +47,7 @@ type releaseInfo struct {
 }
 type preparedUpdate struct {
 	version, dir, target, payload, digest string
+	machine bool
 }
 var updateClient = &http.Client{
 	Timeout: 90*time.Second,
@@ -105,6 +107,17 @@ func notePeerVersion(v string) {
 func downloadUpdate() (*preparedUpdate,error) {
 	target,e:=os.Executable()
 	if e!=nil{return nil,e}
+	machineInstalled:=filepath.Join(os.Getenv("ProgramFiles"),"FlowLink","FlowLink.exe")
+	if strings.EqualFold(filepath.Clean(target),filepath.Clean(machineInstalled)) {
+		info,e:=latestRelease()
+		if e!=nil{return nil,e}
+		recordAvailableVersion(info)
+		version:=strings.TrimPrefix(info.Tag,"v")
+		newer,e:=isNewerVersion(version,appVersion)
+		if e!=nil{return nil,e}
+		if info.Draft||info.Prerelease||!newer{return nil,nil}
+		return &preparedUpdate{version:version,target:target,machine:true},nil
+	}
 	installed:=filepath.Join(os.Getenv("LOCALAPPDATA"),"FlowLink","FlowLink.exe")
 	if !strings.EqualFold(filepath.Clean(target),filepath.Clean(installed)){return nil,errors.New("installed FlowLink must be running")}
 	info,e:=latestRelease()
@@ -137,7 +150,7 @@ func downloadUpdate() (*preparedUpdate,error) {
 		if closeErr!=nil{return nil,closeErr}
 		if n!=a.Size||hex.EncodeToString(h.Sum(nil))!=strings.ToLower(digest){return nil,errors.New("update size or SHA256 mismatch")}
 		ok=true
-		return &preparedUpdate{version,dir,target,payload,strings.ToLower(digest)},nil
+		return &preparedUpdate{version,dir,target,payload,strings.ToLower(digest),false},nil
 	}
 	return nil,errors.New("FlowLink.exe release asset not found")
 }
@@ -163,6 +176,23 @@ func offerPreparedUpdate() {
 	v,_,_:=proc(u,"MessageBoxW").Call(hwnd,w("FlowLink "+p.version+" 설치 준비 완료. 연결 및 설정을 유지하며 FlowLink만 재시작합니다. 계속할까요?"),w("FlowLink 업데이트"),0x24)
 	if v!=6{os.RemoveAll(p.dir);updateBusy.Store(false);return}
 	if activeFileTransfers.Load()>0||len(fileJobs)>0||expectedCopy!=""{os.RemoveAll(p.dir);updateBusy.Store(false);updateNotice("파일 전송 중에는 업데이트할 수 없습니다.");return}
+	if p.machine {
+		script:=filepath.Join(filepath.Dir(p.target),"FlowLinkUpdate.ps1")
+		if _,e:=os.Stat(script);e!=nil{updateBusy.Store(false);updateNotice("서비스 업데이트 구성 요소가 없습니다. 서비스 모드 ZIP으로 복구 설치하세요.");return}
+		powershell:=filepath.Join(os.Getenv("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe")
+		params,_:=syscall.UTF16PtrFromString(fmt.Sprintf("-NoProfile -ExecutionPolicy Bypass -File %q -ParentPid %d -ExpectedVersion %q",script,os.Getpid(),p.version))
+		info:=shellExecuteInfo{Size:uint32(unsafe.Sizeof(shellExecuteInfo{})),Mask:0x40,Hwnd:hwnd,Verb:syscall.StringToUTF16Ptr("runas"),File:syscall.StringToUTF16Ptr(powershell),Params:params,Dir:syscall.StringToUTF16Ptr(filepath.Dir(script)),Show:1}
+		ok,_,err:=shellExecuteEx.Call(uintptr(unsafe.Pointer(&info)))
+		if ok==0{
+			updateBusy.Store(false)
+			if err==syscall.Errno(1223){updateNotice("관리자 권한 승인이 취소되었습니다.")}else{updateNotice("서비스 업데이트 실행 실패: "+err.Error())}
+			return
+		}
+		if info.Process!=0{closeHandle.Call(info.Process)}
+		rememberUI()
+		proc(u,"DestroyWindow").Call(hwnd)
+		return
+	}
 	script:=filepath.Join(p.dir,"apply.ps1")
 	ready:=filepath.Join(p.dir,"ready")
 	if e:=os.WriteFile(script,[]byte(updateApplyScript),0600);e!=nil{os.RemoveAll(p.dir);updateBusy.Store(false);updateNotice("업데이트 준비 실패");return}

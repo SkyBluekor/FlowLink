@@ -28,10 +28,18 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: go test ./...
+      - shell: pwsh
+        run: ./tools/Test-ServiceArtifact-Rejection.ps1
+      - shell: pwsh
+        run: ./tools/Test-ServiceScripts.ps1
       - run: cmd /c Build.cmd
+      - run: go build -trimpath -o FlowLinkService.exe ./cmd/flowlinkservice
+      - run: go build -trimpath -o FlowLinkServiceStatus.exe ./cmd/flowlinkservicestatus
+      - shell: pwsh
+        run: ./tools/Test-ServiceLifecycle.ps1
       - shell: pwsh
         run: |
-          Compress-Archive -Path FlowLink.exe,Install.cmd,Install.ps1,Uninstall.cmd,Uninstall.ps1,README.txt,FlowLink-icon.png -DestinationPath FlowLink-Windows-x64.zip
+          Compress-Archive -Path FlowLink.exe,FlowLinkService.exe,Install.cmd,Install.ps1,Uninstall.cmd,Uninstall.ps1,Install-ServiceMode.cmd,Install-ServiceMode.ps1,Remove-ServiceMode.cmd,Remove-ServiceMode.ps1,FlowLinkUpdate.ps1,README.txt,README.md,docs,FlowLink-icon.png -DestinationPath FlowLink-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: FlowLink-Windows-x64
@@ -59,5 +67,5 @@ jobs:
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -eq 0) { Write-Host "Release already exists"; exit 0 }
           Expand-Archive -LiteralPath FlowLink-Windows-x64.zip -DestinationPath release
-          gh release create $tag release/FlowLink.exe FlowLink-Windows-x64.zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "FlowLink $tag (development preview)" --notes "Unsigned development preview; Windows two-PC verification pending." --latest
+          gh release create $tag release/FlowLink.exe release/FlowLinkService.exe FlowLink-Windows-x64.zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "FlowLink $tag (development preview)" --notes "Unsigned development preview; Windows two-PC verification pending." --latest
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

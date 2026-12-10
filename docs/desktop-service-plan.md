@@ -1,18 +1,21 @@
-# 0.3.0 — optional elevated input architecture (design, not implemented)
+# FlowLink 0.3.0 — optional privileged input preview
 
-## User experience
-- Keep the main window unchanged except for the existing connection status.
-- When the privileged component is available, place one advanced-input entry in a compact settings surface. Default off. UAC/lock-screen control require separate explicit local choices. Do not present controls before their backend exists.
-- Installation, activation, revocation and removal need clear local Windows administrator approval. No automatic approval of elevation dialogs, no changes to UAC policy.
-- Distinguish a failed input, an unavailable desktop, and a paused feature. The ordinary path remains usable without installing any service.
+## Implemented
+- A separate LocalSystem SCM service host with session-change invalidation and a local-only named-pipe broker.
+- The receiving app connects only after its authenticated TLS pairing link is established. The broker accepts one fixed Program Files FlowLink executable for the active console user's SID, session and logon ID; remote clients never connect to the privileged pipe.
+- Per-scope consent is stored under HKLM and requires an elevated helper plus a second explicit confirmation. Elevated apps, UAC secure desktop and lock/logon screen scopes are independent and default off.
+- Separate SYSTEM desktop agents are started only for consented desktops: Default for elevated apps; Winlogon for UAC/lock screen. The agent checks the active input desktop and foreground process before each input event.
+- The service checks consent for each event, invalidates grants on session changes and periodically reconciles agents with current consent.
+- A separate advanced settings window is reachable from the tray. The main window remains unchanged.
+- Install/remove scripts protect the Program Files directory, configure a LocalSystem service and preserve the per-user DPAPI pairing data. Service-mode package is included in the Windows ZIP.
+- CI: Linux race tests, Windows tests/builds, service start/stop/restart, status probe, and invalid-artifact rejection.
 
-## Security and architecture gates before shipping
-The current unsigned per-user EXE in LocalAppData and its updater are not a suitable privileged executable or trust root. Keep network transport, clipboard, discovery, update downloads and the ordinary UI unprivileged. Any optional privileged component must have narrowly scoped responsibilities and a separate administrator-protected install/update/uninstall path. Do not elevate a user-writable binary or accept executable paths, commands or arbitrary files from a peer. Require verified release provenance, protected service configuration, authenticated authorization of the current local user/session and peer, explicit opt-in, and prompt revocation/disconnect on session changes. Do not expose a new privileged network listener. Fail closed for unknown desktops, unpaired peers, stale session tokens, missing consent or component failure. Never record credentials, key contents, or clipboard contents from privileged screens. A security review and real Windows tests are release prerequisites.
+## Known limits / release gate
+- No Authenticode publisher certificate is available; these are unsigned development builds. Do not represent the service as independently security-audited.
+- Windows CI cannot prove real UAC/Winlogon desktop behavior on the user's hardware. Validate on two physical Windows PCs before relying on it.
+- Lock-screen behavior depends on Windows version and session state and must be tested separately from UAC.
+- Validate approve/cancel, no consent, scope revocation, user switch, lock/unlock, disconnect during prompt, service crash/restart, stale input release, both roles, game protection, text/image/file clipboard and rollback.
+- The current service identity is a fixed local pipe plus installed app path/SID/session/logon verification. Remote peers never get the service pipe. The local app only opens it after TLS pairing. Continue independent review of the trust boundary before public stable release.
 
-## Milestones
-1. Implement and test ordinary desktop detection, pause, return, stale-event discard and recovery. This is 0.2.7.
-2. Design and review component trust boundaries, local authorization and secure packaging, without enabling privileged remote input in the existing unsigned app.
-3. Validate the separate consent UI, install/uninstall and revocation behavior, then implementation of the approved elevated input feature.
-4. Validate using two actual Windows PCs: Mem Reduct, Task Manager, ordinary elevated windows, UAC approve/cancel with explicit consent, UAC denied/no consent, lock/unlock with separate opt-in, disconnect during dialog, restart, privilege mismatch, stale packets, service failure, malicious/unpaired peer, update/rollback, and no regression in games, full-screen video, text/image/file clipboard. Test refusal when authorization is absent. Record observed results, not just build success.
-
-References: Microsoft PowerToys Mouse Without Borders service-mode documentation (https://learn.microsoft.com/windows/powertoys/mouse-without-borders), Windows desktop access rights (https://learn.microsoft.com/windows/win32/winstation/desktop-security-and-access-rights), and UAC behavior (https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/how-it-works).
+## Install / remove
+Extract the full Windows ZIP. On the PC that receives remote mouse/keyboard input, run `Install-ServiceMode.cmd` and approve the Windows administrator prompt. Then open tray > 고급 입력 제어 and enable only the required scopes. To remove, run `Remove-ServiceMode.cmd`. The regular per-user `Install.cmd` remains available when service mode is not wanted.

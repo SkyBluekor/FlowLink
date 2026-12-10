@@ -64,7 +64,7 @@ func inputWorker() {
 					epoch = item.epoch
 				}
 				refreshInputDesktop(false)
-				if !desktopHandoffAllowed(desktopReady.Load(),peerDesktopPaused.Load()) || batchDesktop!=desktopGeneration.Load() {
+				if !desktopHandoffAllowed(localInputAvailable(),peerDesktopPaused.Load()) || batchDesktop!=desktopGeneration.Load() {
 					if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
 					continue
 				}

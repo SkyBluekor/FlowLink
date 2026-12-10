@@ -4,6 +4,7 @@ package main
 
 import (
 	"sync/atomic"
+	"flowlink/internal/secureinput"
 	"syscall"
 	"time"
 )
@@ -17,15 +18,18 @@ var uiDesktopGeneration uint64 // UI thread only
 
 // Read-only detection. Never attach to another desktop, request write rights,
 // change UAC policy, or install a privileged service from this process.
-func inputDesktopReady() bool {
-	h, _, _ := proc(u,"OpenInputDesktop").Call(0,0,0x0001)
-	if h==0 {return false}
+func inputDesktopName() string {
+	h,_,_:=proc(u,"OpenInputDesktop").Call(0,0,0x0001)
+	if h==0{return ""}
 	defer proc(u,"CloseDesktop").Call(h)
 	var name [256]uint16
 	var needed uint32
 	ok,_,_:=proc(u,"GetUserObjectInformationW").Call(h,2,ptr(&name[0]),uintptr(len(name)*2),ptr(&needed))
-	return ordinaryDesktop(syscall.UTF16ToString(name[:]),ok!=0)
+	if ok==0{return ""}
+	return syscall.UTF16ToString(name[:])
 }
+func inputDesktopReady() bool {name:=inputDesktopName();return ordinaryDesktop(name,name!="")}
+func localInputAvailable()bool{return desktopReady.Load()||privilegedDesktopReady.Load()}
 
 // Runs only on the input worker. Keep the transport alive but terminate
 // the current handoff on a desktop change. Never replay queued downs.
@@ -33,30 +37,32 @@ func refreshInputDesktop(force bool) {
 	now:=time.Now()
 	if !force && now.Sub(lastDesktopProbe)<25*time.Millisecond {return}
 	lastDesktopProbe=now
-	ready:=inputDesktopReady()
-	if desktopObserved && ready==desktopReady.Load() {return}
+		name:=inputDesktopName()
+	ready:=ordinaryDesktop(name,name!="")
+	privileged:=false
+	if !ready {
+		if c:=currentSecureClient();c!=nil{
+			if res,e:=c.Probe();e==nil&&res.Status==secureinput.StatusAccepted{privileged=true;rememberSecureCursor(res)}else if e!=nil{replaceSecureClient(nil)}
+		}
+	}
+	if desktopObserved&&ready==desktopReady.Load()&&privileged==privilegedDesktopReady.Load(){return}
 	desktopObserved=true
 	desktopReady.Store(ready)
+	privilegedDesktopReady.Store(privileged)
 	desktopGeneration.Add(1)
-	if !ready {
+	if !ready&&!privileged {
 		diagnostic("input desktop unavailable: remote input paused")
-		if remoteOn.Load() {
-			token:=remoteToken
-			releaseRemote()
-			queue(packet{T:"return",N:token,Y:5000})
-		}
+		if remoteOn.Load(){token:=remoteToken;releaseRemote();queue(packet{T:"return",N:token,Y:5000})}
 	} else {
-		// Release only previously injected held inputs on the ordinary
-		// desktop. Do not carry any previous handoff into this desktop.
-		releaseRemote()
-		diagnostic("ordinary input desktop restored: fresh handoff required")
+		if ready{secureCursorValid.Store(false);diagnostic("ordinary input desktop active")}
+		if privileged{diagnostic("authorized secure desktop input active")}
 	}
 	// Old entry offers must be returned, not silently discarded, to avoid
 	// stranding the sender. All other queued inputs are stale.
-	for _,item:=range inputInboxRemote.drain() {
-		if item.epoch==linkEpoch.Load() && connected.Load() && item.p.T=="enter" {
-			queue(packet{T:"return",N:item.p.N,Y:5000})
-		}
+	items:=inputInboxRemote.drain()
+	for _,item:=range items {
+		if item.epoch!=linkEpoch.Load()||!connected.Load(){continue}
+		if ready||privileged {inputInboxRemote.push(item.epoch,item.p)} else if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
 	}
 }
 
@@ -68,14 +74,17 @@ func syncDesktopUI() {
 		uiDesktopGeneration=generation
 		// Even if a complete desktop transition happened between UI ticks,
 		// terminate the old sender handoff and invalidate deferred paste.
-		localReturn(true)
+		privileged:=privilegedDesktopReady.Load()
+		if !ready&&!privileged {localReturn(true)}
 		resolveRemotePaste(expectedTicket)
 		expectedTicket,readyTicket=0,0
 		pasteWindow=0
 		pasteReady=false
 		suppressLocalV=false
-		if !ready {
+		if !ready&&!privileged {
 			edgeNote="보안 화면 · 로컬 입력 사용"
+		} else if privileged {
+			edgeNote="보안 화면 · 승인된 원격 입력"
 		} else {
 			clear(keys)
 			clear(buttons)
@@ -88,7 +97,7 @@ func syncDesktopUI() {
 			edgeNote="일반 화면 복귀 · 경계 이동 가능"
 		}
 	}
-	if active.Load() && !desktopHandoffAllowed(ready,peerDesktopPaused.Load()) {
+	if active.Load() && !desktopHandoffAllowed(localInputAvailable(),peerDesktopPaused.Load()) {
 		localReturn(true)
 		edgeNote="보안 화면 · 로컬 입력 사용"
 	}

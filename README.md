@@ -5,7 +5,7 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.2.7 · Windows 10/11 x64. 실제 Windows 두 대에서의 종합 검증 및 독립 보안 감사가 아직 완료되지 않았습니다.
+> Development preview 0.3.0 · Windows 10/11 x64. 선택형 관리자 서비스 모드 포함. 실제 두 PC에서 UAC/잠금 화면 동작 검증 및 독립 보안 감사는 아직 필요합니다.
 
 ## Features / 주요 기능
 
@@ -14,6 +14,7 @@
 - Game-aware boundary protection, configurable exceptions and emergency return (Ctrl+Alt+F12).
 - TLS 1.3, pinned certificate fingerprint, per-device pairing and DPAPI-protected local settings.
 - Tray mode, startup on login, saved pairing and reconnection.
+- Optional SYSTEM service on the input-receiving PC, with separate local consent for elevated apps, UAC secure desktop and lock/logon screen. Default off; install/remove requires Windows administrator approval.
 - Separate input and file channels; diagnostic logs without clipboard or keystroke content.
 
 ## Getting started / 설치
@@ -21,13 +22,14 @@
 1. Disable PowerToys Mouse Without Borders on both PCs.
 2. Build the app or download the Windows ZIP from a published release when available. Extract the entire archive, then run `Install.cmd` on both PCs.
 3. On the receiving PC, start receiving and copy its pairing code. Enter it on the primary PC and connect. Choose the receiving PC's screen position.
+4. Optional: on the PC that receives remote mouse/keyboard input, run `Install-ServiceMode.cmd` from the extracted ZIP. This installs the protected Program Files app and LocalSystem service after UAC approval. Open tray > **고급 입력 제어** and enable only the scopes you explicitly want. UAC and lock-screen scopes remain off by default. To remove it, run `Remove-ServiceMode.cmd`.
 4. Keep the code private. Minimize or close to the tray; use Full Exit to shut down.
 
 Use a trusted private LAN only. Allow TCP/UDP 47642 on the private network as needed. Never expose the listener to the internet. See [the Korean user guide](README.txt) for detailed instructions and limitations.
 
 ## Updates / 업데이트
 
-Existing ZIP installations: close FlowLink via the tray Full Exit command, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Upgrade-Installed.ps1` from this repository once (published release or Go 1.23+ for local build). This builds and replaces only the installed executable, leaving shortcuts, DPAPI pairing and settings intact. For future releases click **업데이트 확인** in the installed app. The updater downloads only the official repository release EXE, verifies GitHub's SHA-256 asset digest, prompts before replacing, and attempts rollback if startup is not confirmed. Both PCs must be updated separately; synchronized updates are not yet implemented. Preview code and Windows runtime behavior require testing.
+Per-user installs: click **업데이트 확인**; the app downloads the official EXE, verifies GitHub's SHA-256 digest, asks before replacing, and rolls back if startup fails. Service-mode installs: the same button requests administrator approval, then `FlowLinkUpdate.ps1` stops the service, verifies and replaces both app and service binaries, restarts them, and rolls back on failure. Pairing and DPAPI settings are preserved. Both PCs are updated separately. Preview code and Windows runtime behavior require testing.
 
 ## Build / 개발
 
@@ -42,6 +44,14 @@ Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Wi
 ## Freeze diagnostics / 멈춤 진단
 
 Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA%\FlowLink\diagnostics.log` and `diagnostics.log.1` (approximately 4 MiB each). A background watchdog samples every second and records periodic snapshots every five seconds, and faster during detected stalls. The tray menu includes **멈춤 진단 기록** and **진단 로그 폴더**. Provide both PCs' logs after a freeze. Snapshots contain aggregate input counters, queue depth, control state, RTT, UI/clipboard/transport/receiver work duration, cursor failures, active file transfer count, CPU load and available RAM. Only when cursor placement cannot be confirmed, a diagnostic event records requested/observed cursor coordinates, virtual-screen/clip rectangles and the foreground process name; normal mouse movement and keystroke values, clipboard contents, file names and pairing codes are not logged. Movement coalescing means queued/sent/processed counts are not directly comparable packet-for-packet. A full process or OS hang may prevent recording until recovery. GPU utilization is not sampled.
+
+## 0.3.0 changes — optional privileged input preview
+
+- Separate Windows SCM service and SYSTEM desktop agents for the Default and Winlogon desktops.
+- The receiving app connects to a local-only named pipe; the service verifies the installed app path, user SID, session and logon identity, then checks per-scope local consent before forwarding input.
+- Advanced Input is a separate compact window, not additional controls on the main screen. Elevated-window, UAC and lock/logon scopes are independent and default off. Consent changes require a Windows administrator elevation prompt and a separate confirmation.
+- Service mode is optional and only needed on the PC receiving remote input. Install/remove scripts use a protected Program Files directory and keep the desktop app at normal user integrity.
+- Windows CI builds the app and service, tests SCM start/stop/restart and checks that absent/invalid service artifacts are rejected. Real two-PC UAC, lock/unlock, disconnect, game and clipboard regression tests are still required. This is an unsigned development preview, not a security-audited product.
 
 ## 0.2.7 changes — desktop transition groundwork
 

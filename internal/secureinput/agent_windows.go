@@ -1,0 +1,121 @@
+//go:build windows && amd64
+
+package secureinput
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"flowlink/internal/wininput"
+)
+
+var agentU=syscall.NewLazyDLL("user32.dll")
+var agentK=syscall.NewLazyDLL("kernel32.dll")
+var openInputDesktop=agentU.NewProc("OpenInputDesktop")
+var closeDesktop=agentU.NewProc("CloseDesktop")
+var getObjectInfo=agentU.NewProc("GetUserObjectInformationW")
+var getForeground=agentU.NewProc("GetForegroundWindow")
+var getWindowPID=agentU.NewProc("GetWindowThreadProcessId")
+var getCursor=agentU.NewProc("GetCursorPos")
+var openProcess=agentK.NewProc("OpenProcess")
+var closeHandle=agentK.NewProc("CloseHandle")
+var queryImage=agentK.NewProc("QueryFullProcessImageNameW")
+var openToken=syscall.NewLazyDLL("advapi32.dll").NewProc("OpenProcessToken")
+var getTokenInfo=syscall.NewLazyDLL("advapi32.dll").NewProc("GetTokenInformation")
+
+type nativePoint struct{X,Y int32}
+type tokenElevation struct{Elevated uint32}
+
+func currentInputDesktop() string {
+	h,_,_:=openInputDesktop.Call(0,0,0x0001)
+	if h==0{return ""}
+	defer closeDesktop.Call(h)
+	var name [256]uint16
+	var needed uint32
+	ok,_,_:=getObjectInfo.Call(h,2,uintptr(unsafe.Pointer(&name[0])),uintptr(len(name)*2),uintptr(unsafe.Pointer(&needed)))
+	if ok==0{return ""}
+	return syscall.UTF16ToString(name[:])
+}
+func processName(pid uint32) string {
+	h,_,_:=openProcess.Call(0x1000,0,uintptr(pid))
+	if h==0{return ""}
+	defer closeHandle.Call(h)
+	var buf [1024]uint16
+	n:=uint32(len(buf))
+	ok,_,_:=queryImage.Call(h,0,uintptr(unsafe.Pointer(&buf[0])),uintptr(unsafe.Pointer(&n)))
+	if ok==0{return ""}
+	return strings.ToLower(filepath.Base(syscall.UTF16ToString(buf[:n])))
+}
+func foregroundSurface(desktop string) uint32 {
+	h,_,_:=getForeground.Call()
+	if h==0{return 0}
+	var pid uint32
+	getWindowPID.Call(h,uintptr(unsafe.Pointer(&pid)))
+	if pid==0{return 0}
+	name:=processName(pid)
+	if strings.EqualFold(desktop,"Winlogon") {
+		switch name {
+		case "consent.exe": return 2 // UAC secure desktop
+		case "logonui.exe": return 3 // Windows lock/logon screen
+		default: return 0
+		}
+	}
+	if !strings.EqualFold(desktop,"Default"){return 0}
+	p,_,_:=openProcess.Call(0x1000,0,uintptr(pid))
+	if p==0{return 0}
+	defer closeHandle.Call(p)
+	var token uintptr
+	ok,_,_:=openToken.Call(p,0x0008,uintptr(unsafe.Pointer(&token))) // TOKEN_QUERY
+	if ok==0{return 0}
+	defer closeHandle.Call(token)
+	var e tokenElevation
+	var needed uint32
+	ok,_,_ = getTokenInfo.Call(token,20,uintptr(unsafe.Pointer(&e)),unsafe.Sizeof(e),uintptr(unsafe.Pointer(&needed)))
+	if ok==0||e.Elevated==0{return 0}
+	return 1 // elevated application on the ordinary desktop
+}
+func writeFrame(w io.Writer,b []byte)error{n,e:=w.Write(b);if e!=nil{return e};if n!=len(b){return io.ErrShortWrite};return nil}
+func readFrame(r io.Reader,n int)([]byte,error){b:=make([]byte,n);_,e:=io.ReadFull(r,b);return b,e}
+
+// RunAgent is entered only by the fixed service executable launched by SCM.
+// It accepts a private SYSTEM-only pipe name and one of two fixed desktops.
+func RunAgent(pipeName,desktop string) error {
+	if desktop!="Default"&&desktop!="Winlogon"{return errors.New("unsupported desktop")}
+	if !strings.HasPrefix(pipeName,`\\.\pipe\FlowLink.Agent.`){return errors.New("invalid agent pipe")}
+	p,_,e:=syscall.NewLazyDLL("kernel32.dll").NewProc("CreateFileW").Call(uintptr(unsafe.Pointer(mustUTF16(pipeName))),0xC0000000,0,0,3,0,0)
+	if p==^uintptr(0)||p==0{return e}
+	f:=os.NewFile(p,pipeName);defer f.Close()
+	for {
+		b,e:=readFrame(f,RequestSize);if e!=nil{return e}
+		r,e:=DecodeRequest(b);if e!=nil{return e}
+		result:=Response{Status:StatusInactive,Sequence:r.Sequence}
+		if strings.EqualFold(currentInputDesktop(),desktop) {
+			result.Surface=foregroundSurface(desktop)
+			if result.Surface!=0 && r.AllowedScopes&(1<<(result.Surface-1))!=0 {
+				ok:=false
+				switch r.Kind {
+				case KindMove:
+					n,err:=wininput.AbsoluteMove(r.X,r.Y);ok=n==1&&err==nil
+				case KindMouse:
+					ok=wininput.Mouse(r.Flags,r.Data)
+				case KindKey:
+					ok=wininput.Key(uint32(r.VK),uint32(r.Scan),int32(r.WireFlags),r.ForceUp)
+				case KindProbe:
+					ok=true
+				}
+				if ok{result.Status=StatusAccepted}else{result.Status=StatusUnavailable}
+				var pos nativePoint
+				v,_,_:=getCursor.Call(uintptr(unsafe.Pointer(&pos)))
+				if v!=0{result.X,result.Y=pos.X,pos.Y}
+			} else {result.Status=StatusDenied}
+		}
+		if e=writeFrame(f,result.Encode());e!=nil{return e}
+	}
+}
+func mustUTF16(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
+

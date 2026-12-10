@@ -5,7 +5,10 @@ package main
 import (
 	"bufio"
 	"crypto/tls"
+	"crypto/sha256"
 	"fmt"
+	"flowlink/internal/wininput"
+	"flowlink/internal/secureinput"
 	"net"
 	"path/filepath"
 	"runtime"
@@ -37,7 +40,6 @@ var setCursor = proc(u, "SetCursorPos")
 var setHook = proc(u, "SetWindowsHookExW")
 var nextHook = proc(u, "CallNextHookEx")
 var unhook = proc(u, "UnhookWindowsHookEx")
-var sendInput = proc(u, "SendInput")
 var foreground = proc(u, "GetForegroundWindow")
 var windowPID = proc(u, "GetWindowThreadProcessId")
 var openProcess = proc(k, "OpenProcess")
@@ -84,7 +86,20 @@ func screen() rect {
 	d, _, _ := metrics.Call(79)
 	return rect{int32(a), int32(b), int32(a) + int32(c), int32(b) + int32(d)}
 }
+func currentSecureClient()*secureinput.Client{secureClientMu.RLock();defer secureClientMu.RUnlock();return secureClient}
+func replaceSecureClient(c *secureinput.Client){
+	secureClientMu.Lock();old:=secureClient;secureClient=c;secureClientMu.Unlock()
+	if old!=nil{old.Close()}
+}
+func closeSecureClient(){replaceSecureClient(nil)}
+func rememberSecureCursor(r secureinput.Response){
+	if r.Status!=secureinput.StatusAccepted{return}
+	secureCursorMu.Lock();secureCursor=point{r.X,r.Y};secureCursorMu.Unlock();secureCursorValid.Store(true)
+}
 func readCursorPosition() (point,bool) {
+	if (privilegedDesktopReady.Load()||foregroundIsElevated.Load())&&secureCursorValid.Load(){
+		secureCursorMu.RLock();p:=secureCursor;secureCursorMu.RUnlock();return p,true
+	}
 	var p point
 	ok,_,_:=getCursor.Call(ptr(&p))
 	return p,ok!=0
@@ -182,6 +197,13 @@ var buttons = map[uint32]bool{}
 var suppressed = map[uint32]bool{}
 var suppressedMouse = map[uint32]bool{}
 var remoteOn atomic.Bool
+var foregroundIsElevated atomic.Bool
+var privilegedDesktopReady atomic.Bool
+var secureClientMu sync.RWMutex
+var secureClient *secureinput.Client
+var secureCursorMu sync.RWMutex
+var secureCursor point
+var secureCursorValid atomic.Bool
 var remoteSide uint32
 var remoteLast point
 var remoteHeldKeys = map[uint32]packet{}
@@ -240,6 +262,9 @@ func stopSession() {
 	}
 	sessionMu.Unlock()
 	connected.Store(false)
+	closeSecureClient()
+	privilegedDesktopReady.Store(false)
+	secureCursorValid.Store(false)
 	linkEpoch.Add(1)
 	inputInboxRemote.signal()
 	localReturn(false)
@@ -372,7 +397,7 @@ func receiver(ip string) {
 				if !assignConn(c, gen) {
 					return
 				}
-				runLink(c, r, ch, gen, 2, pairing{})
+				runLink(c, r, ch, gen, 2, pairing{Secret:secret})
 				if still(gen) {
 					say("연결 끊김 · 자동 재연결 대기 중")
 				}
@@ -445,6 +470,22 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	fileLinkDone = done
 	sessionMu.Unlock()
 	epoch := linkEpoch.Add(1)
+	if rl==2 {
+		peerHash:=sha256.Sum256([]byte(peer.Secret))
+		if sc,e:=secureinput.Open(peerHash,epoch);e==nil{replaceSecureClient(sc);diagnostic("privileged input broker connected")}else{replaceSecureClient(nil);diagnostic("privileged input broker unavailable")}
+		go func(){
+			t:=time.NewTicker(5*time.Second);defer t.Stop()
+			for{
+				select{
+				case <-done:return
+				case <-t.C:
+					if currentSecureClient()!=nil{continue}
+					sc,e:=secureinput.Open(peerHash,epoch)
+					if e==nil{replaceSecureClient(sc);diagnostic("privileged input broker reconnected")}
+				}
+			}
+		}()
+	}
 	peerClipboardFeatures.Store(0)
 	peerDesktopPaused.Store(false)
 	peerVersion.Store("")
@@ -460,6 +501,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	end := func() { once.Do(func() { close(done); c.Close() }) }
 	defer func() {
 		end()
+		if rl==2 {closeSecureClient();privilegedDesktopReady.Store(false);secureCursorValid.Store(false)}
 		if still(gen) {
 			connected.Store(false)
 			inputInboxRemote.signal()
@@ -786,7 +828,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 	if typ == wmMouseMove {
 		old := lastMouse
 		lastMouse = m.Pt
-		if connected.Load() && desktopHandoffAllowed(desktopReady.Load(),peerDesktopPaused.Load()) && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
+		if connected.Load() && desktopHandoffAllowed(localInputAvailable(),peerDesktopPaused.Load()) && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
 			r := screen()
 			right := side.Load() == 0
 			edge := (right && m.Pt.X >= r.R-1 && m.Pt.X >= old.X) || (!right && m.Pt.X <= r.L && m.Pt.X <= old.X)
@@ -907,52 +949,31 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 }
 
 // INPUT union is 40 bytes on Windows x64. KEYBDINPUT/MOUSEINPUT share offset 8.
-type input struct {
-	Kind uint32
-	Pad  uint32
-	Data [32]byte
+func injectMouse(flags,data uint32) bool {
+	if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){
+		if c:=currentSecureClient();c!=nil{
+			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindMouse,Flags:flags,Data:data})
+			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
+			if e!=nil{replaceSecureClient(nil)}
+			if !desktopReady.Load(){return false}
+		}else if !desktopReady.Load(){return false}
+	}
+	if !desktopReady.Load(){return false}
+	return wininput.Mouse(flags,data)
 }
-type mouseInput struct {
-	X, Y              int32
-	Data, Flags, Time uint32
-	Pad               uint32
-	Extra             uintptr
-}
-type keyInput struct {
-	VK, Scan    uint16
-	Flags, Time uint32
-	Pad         uint32
-	Extra       uintptr
+func injectKey(p packet,forceUp bool) bool {
+	if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){
+		if c:=currentSecureClient();c!=nil{
+			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindKey,VK:uint16(p.A),Scan:uint16(p.B),WireFlags:uint16(p.X),ForceUp:forceUp})
+			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
+			if e!=nil{replaceSecureClient(nil)}
+			if !desktopReady.Load(){return false}
+		}else if !desktopReady.Load(){return false}
+	}
+	if !desktopReady.Load(){return false}
+	return wininput.Key(p.A,p.B,p.X,forceUp)
 }
 
-func injectMouse(flags, data uint32) bool {
-	if !desktopReady.Load() {return false}
-	var i input
-	*(*mouseInput)(unsafe.Pointer(&i.Data[0])) = mouseInput{Flags: flags, Data: data}
-	v, _, _ := sendInput.Call(1, ptr(&i), unsafe.Sizeof(i))
-	return v == 1
-}
-func injectKey(p packet, forceUp bool) bool {
-	if !desktopReady.Load() {return false}
-	var i input
-	i.Kind = 1
-	flags := uint32(0)
-	if p.X&1 != 0 {
-		flags |= 1
-	}
-	if p.X&2 != 0 || forceUp {
-		flags |= 2
-	}
-	ki := keyInput{VK: uint16(p.A), Flags: flags}
-	if p.B != 0 && p.A != 0x13 && p.A != 0x2c && p.A != 0x15 && p.A != 0x19 {
-		ki.VK = 0
-		ki.Scan = uint16(p.B)
-		ki.Flags |= 8
-	}
-	*(*keyInput)(unsafe.Pointer(&i.Data[0])) = ki
-	v, _, _ := sendInput.Call(1, ptr(&i), unsafe.Sizeof(i))
-	return v == 1
-}
 func mouseFlags(t uint32) uint32 {
 	switch t {
 	case 0x201:
@@ -988,9 +1009,9 @@ func mouseData(p packet) uint32 {
 	return 0
 }
 func releaseRemote() {
-	if !desktopReady.Load() {
-		// Preserve held inputs for release-only cleanup on the ordinary desktop.
-		// Do not inject any event into an inaccessible desktop.
+	if !desktopReady.Load() && !privilegedDesktopReady.Load() {
+		// No authorized desktop is available; discard stale held state.
+		clear(remoteHeldKeys);clear(remoteHeldButtons);clear(failedKeyUps);clear(failedMouseUps)
 		remoteOn.Store(false)
 		remoteReturnGuard=returnGuard{}
 		remoteMoveFailureSince=time.Time{}
@@ -1301,6 +1322,7 @@ func uiTick() {
 		if h != cachedForeground || tickCount%15 == 0 {
 			var b bool
 			appName, b = activeApp()
+			foregroundIsElevated.Store(secureinput.ForegroundElevated())
 			if blocked.Swap(b) != b {
 				diagnostic(fmt.Sprintf("smart protection active=%t app=%q", b, appName))
 			}
@@ -1357,9 +1379,12 @@ func uiTick() {
 			}
 		}
 	}
-	if connected.Load() && (!desktopReady.Load() || peerDesktopPaused.Load()) {
+	if connected.Load() && (!localInputAvailable() || peerDesktopPaused.Load()) {
 		s="연결 유지 · 보안 화면 대기"
-		d="보안 화면은 해당 PC에서 직접 조작하세요."
+		d="보안 화면 제어가 허용되지 않아 입력을 일시 정지했습니다."
+	} else if connected.Load()&&privilegedDesktopReady.Load() {
+		s="연결됨 · 승인된 보안 화면 제어 중"
+		d="고급 입력 제어가 활성화되어 있습니다."
 	}
 	if s != lastUI {
 		txt(statusBox, s)

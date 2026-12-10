@@ -228,6 +228,7 @@ func trayMenu() {
 	}
 	defer proc(u, "DestroyMenu").Call(menu)
 	proc(u, "AppendMenuW").Call(menu, 0, 1, w("FlowLink 열기"))
+	proc(u, "AppendMenuW").Call(menu, 0, 5, w("고급 입력 제어"))
 	proc(u, "AppendMenuW").Call(menu, 0, 3, w("멈춤 진단 기록"))
 	proc(u, "AppendMenuW").Call(menu, 0, 4, w("진단 로그 폴더"))
 	proc(u, "AppendMenuW").Call(menu, 0, 2, w("완전 종료"))
@@ -236,6 +237,7 @@ func trayMenu() {
 	if cmd == 1 {
 		showMain()
 	}
+	if cmd == 5 { showAdvancedSettings() }
 	if cmd == 3 { markFreeze() }
 	if cmd == 4 { openDiagnosticFolder() }
 	if cmd == 2 {
