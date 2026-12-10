@@ -86,7 +86,7 @@ func ConfirmConsent(scope,value string)bool{
 	return result==6
 }
 
-func WriteAgentRuntimeStatus(manager *Manager) {
+func WriteAgentRuntimeStatus(manager *Manager, startErr error) {
 	var d,w uint32
 	if manager!=nil {
 		dr,wr:=manager.AgentStatus()
@@ -100,5 +100,10 @@ func WriteAgentRuntimeStatus(manager *Manager) {
 	defer consentRegClose.Call(key)
 	_ = setRegistryDWORD(key,"AgentDefaultReady",d)
 	_ = setRegistryDWORD(key,"AgentWinlogonReady",w)
+	message:=""
+	if startErr!=nil{r:=[]rune(startErr.Error());if len(r)>200{r=r[:200]};message=string(r)}
+	if value,e:=syscall.UTF16FromString(message);e==nil{
+		consentRegSet.Call(key,uintptr(unsafe.Pointer(utf16("AgentStartError"))),0,1,uintptr(unsafe.Pointer(&value[0])),uintptr(len(value)*2))
+	}
 	_ = setRegistryDWORD(key,"AgentStatusUpdated",uint32(time.Now().Unix()))
 }
