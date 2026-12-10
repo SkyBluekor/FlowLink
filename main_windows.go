@@ -954,6 +954,7 @@ func injectMouse(flags,data uint32) bool {
 		if c:=currentSecureClient();c!=nil{
 			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindMouse,Flags:flags,Data:data})
 			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
+			if e!=nil{replaceSecureClient(nil)}
 			if !desktopReady.Load(){return false}
 		}else if !desktopReady.Load(){return false}
 	}
@@ -965,6 +966,7 @@ func injectKey(p packet,forceUp bool) bool {
 		if c:=currentSecureClient();c!=nil{
 			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindKey,VK:uint16(p.A),Scan:uint16(p.B),WireFlags:uint16(p.X),ForceUp:forceUp})
 			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
+			if e!=nil{replaceSecureClient(nil)}
 			if !desktopReady.Load(){return false}
 		}else if !desktopReady.Load(){return false}
 	}
