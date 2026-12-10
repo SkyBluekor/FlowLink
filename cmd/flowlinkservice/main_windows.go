@@ -113,23 +113,26 @@ func serviceMain(argc uint32,argv uintptr) uintptr {
 	exe,_:=os.Executable()
 	session,_,_:=getActiveSession.Call()
 	agentManager=secureinput.NewManager(exe,uint32(session))
-	if err:=agentManager.Start();err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agents unavailable:",err)}
-	secureinput.WriteAgentRuntimeStatus(agentManager)
+	startErr:=agentManager.Start()
+	if startErr!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agents unavailable:",startErr)}
+	secureinput.WriteAgentRuntimeStatus(agentManager,startErr)
 	go secureinput.ServeInput(agentManager,&host,exe,stop,restartPipe)
 	go func(){
 		t:=time.NewTicker(time.Second);defer t.Stop()
 		for{
 			select{
 			case <-stop:
-				agentManager.Close();secureinput.WriteAgentRuntimeStatus(nil);return
+				agentManager.Close();secureinput.WriteAgentRuntimeStatus(nil,nil);return
 			case <-restartAgents:
 				session,_,_:=getActiveSession.Call()
-				if err:=agentManager.Restart(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent restart failed:",err)}
-				secureinput.WriteAgentRuntimeStatus(agentManager)
+				err:=agentManager.Restart(uint32(session))
+				if err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent restart failed:",err)}
+				secureinput.WriteAgentRuntimeStatus(agentManager,err)
 			case <-t.C:
 				session,_,_:=getActiveSession.Call()
-				if err:=agentManager.Sync(uint32(session));err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent sync failed:",err)}
-				secureinput.WriteAgentRuntimeStatus(agentManager)
+				err:=agentManager.Sync(uint32(session))
+				if err!=nil{fmt.Fprintln(os.Stderr,"FlowLink desktop agent sync failed:",err)}
+				secureinput.WriteAgentRuntimeStatus(agentManager,err)
 			}
 		}
 	}()
