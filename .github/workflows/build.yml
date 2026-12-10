@@ -30,6 +30,8 @@ jobs:
       - run: go test ./...
       - shell: pwsh
         run: ./tools/Test-ServiceArtifact-Rejection.ps1
+      - shell: pwsh
+        run: ./tools/Test-ServiceScripts.ps1
       - run: cmd /c Build.cmd
       - run: go build -trimpath -o FlowLinkService.exe ./cmd/flowlinkservice
       - run: go build -trimpath -o FlowLinkServiceStatus.exe ./cmd/flowlinkservicestatus
