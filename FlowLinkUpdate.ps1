@@ -11,6 +11,11 @@ if (-not [string]::Equals([IO.Path]::GetFullPath($PSCommandPath), [IO.Path]::Get
 }
 $dirItem = Get-Item -LiteralPath $installDir -Force
 if (($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Install directory reparse point rejected.' }
+$registrationHelper = Join-Path $installDir 'ServiceRegistration.ps1'
+$helperItem = Get-Item -LiteralPath $registrationHelper -Force
+if (($helperItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Registration helper reparse point rejected.' }
+. $registrationHelper
+$serviceExe = Join-Path $installDir 'FlowLinkService.exe'
 $log = Join-Path $installDir 'update.log'
 function Note([string]$message) { try { Add-Content -LiteralPath $log -Value ((Get-Date -Format o) + ' ' + $message) } catch {} }
 function Wait-Service([string]$wanted) {
@@ -55,12 +60,14 @@ try {
         if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Installed file reparse point rejected: $name" }
         Copy-Item -LiteralPath $target -Destination (Join-Path $backup $name) -Force
     }
+    Assert-KnownServiceRegistration (Get-ServiceRegistration 'FlowLinkService') $serviceExe -AllowLegacyUnquoted
     $svc = Get-Service -Name 'FlowLinkService' -ErrorAction Stop
     if ($svc.Status -ne 'Stopped') {
         Stop-Service -Name 'FlowLinkService' -Force
         Wait-Service 'Stopped'
     }
     $serviceStopped = $true
+    Repair-KnownServiceRegistration 'FlowLinkService' $serviceExe
     $left = @(Get-Process -Name FlowLink -ErrorAction SilentlyContinue)
     if ($left.Count -gt 0) { throw 'Another FlowLink process is still running. Close it and retry.' }
     foreach ($name in @('FlowLink.exe','FlowLinkService.exe')) {
@@ -106,7 +113,7 @@ try {
         }
     }
     if ($serviceStopped) {
-        try { Start-Service -Name 'FlowLinkService'; Wait-Service 'Running' } catch { Note ('Service rollback restart failed: ' + $_.Exception.Message) }
+        try { Assert-KnownServiceRegistration (Get-ServiceRegistration 'FlowLinkService') $serviceExe; Start-Service -Name 'FlowLinkService'; Wait-Service 'Running' } catch { Note ('Service rollback restart failed: ' + $_.Exception.Message) }
     }
     if (-not (Get-Process -Name FlowLink -ErrorAction SilentlyContinue)) {
         try { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('"' + (Join-Path $installDir 'FlowLink.exe') + '"') } catch {}

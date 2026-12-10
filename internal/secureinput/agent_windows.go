@@ -21,7 +21,7 @@ var closeDesktop=agentU.NewProc("CloseDesktop")
 var getObjectInfo=agentU.NewProc("GetUserObjectInformationW")
 var getForeground=agentU.NewProc("GetForegroundWindow")
 var getWindowPID=agentU.NewProc("GetWindowThreadProcessId")
-var getCursor=agentU.NewProc("GetCursorPos")
+var getPhysicalCursor=agentU.NewProc("GetPhysicalCursorPos")
 var openProcess=agentK.NewProc("OpenProcess")
 var closeHandle=agentK.NewProc("CloseHandle")
 var queryImage=agentK.NewProc("QueryFullProcessImageNameW")
@@ -30,6 +30,21 @@ var getTokenInfo=syscall.NewLazyDLL("advapi32.dll").NewProc("GetTokenInformation
 
 type nativePoint struct{X,Y int32}
 type tokenElevation struct{Elevated uint32}
+
+func setAgentDPIAwareness() {
+	setThreadContext := agentU.NewProc("SetThreadDpiAwarenessContext")
+	if setThreadContext.Find() == nil {
+		const perMonitorV2 = ^uintptr(3)
+		const perMonitorV1 = ^uintptr(2)
+		if previous, _, _ := setThreadContext.Call(perMonitorV2); previous != 0 {
+			return
+		}
+		if previous, _, _ := setThreadContext.Call(perMonitorV1); previous != 0 {
+			return
+		}
+	}
+	agentU.NewProc("SetProcessDPIAware").Call()
+}
 
 func currentInputDesktop() string {
 	h,_,_:=openInputDesktop.Call(0,0,0x0001)
@@ -87,6 +102,8 @@ func readFrame(r io.Reader,n int)([]byte,error){b:=make([]byte,n);_,e:=io.ReadFu
 func RunAgent(pipeName,desktop string) error {
 	if desktop!="Default"&&desktop!="Winlogon"{return errors.New("unsupported desktop")}
 	if !strings.HasPrefix(pipeName,`\\.\pipe\FlowLink.Agent.`){return errors.New("invalid agent pipe")}
+	// The launcher locks this OS thread. Match the app's physical-pixel cursor coordinates.
+	setAgentDPIAwareness()
 	p,_,e:=syscall.NewLazyDLL("kernel32.dll").NewProc("CreateFileW").Call(uintptr(unsafe.Pointer(mustUTF16(pipeName))),0xC0000000,0,0,3,0,0)
 	if p==^uintptr(0)||p==0{return e}
 	f:=os.NewFile(p,pipeName);defer f.Close()
@@ -110,7 +127,7 @@ func RunAgent(pipeName,desktop string) error {
 				}
 				if ok{result.Status=StatusAccepted}else{result.Status=StatusUnavailable}
 				var pos nativePoint
-				v,_,_:=getCursor.Call(uintptr(unsafe.Pointer(&pos)))
+				v,_,_:=getPhysicalCursor.Call(uintptr(unsafe.Pointer(&pos)))
 				if v!=0{result.X,result.Y=pos.X,pos.Y}
 			} else {result.Status=StatusDenied}
 		}

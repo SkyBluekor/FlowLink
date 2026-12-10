@@ -32,6 +32,8 @@ jobs:
         run: ./tools/Test-ServiceArtifact-Rejection.ps1
       - shell: pwsh
         run: ./tools/Test-ServiceScripts.ps1
+      - shell: powershell
+        run: ./tools/Test-ServiceRegistration.ps1
       - run: cmd /c Build.cmd
       - run: go build -trimpath -o FlowLinkService.exe ./cmd/flowlinkservice
       - run: go build -trimpath -o FlowLinkServiceStatus.exe ./cmd/flowlinkservicestatus
@@ -39,7 +41,7 @@ jobs:
         run: ./tools/Test-ServiceLifecycle.ps1
       - shell: pwsh
         run: |
-          Compress-Archive -Path FlowLink.exe,FlowLinkService.exe,Install.cmd,Install.ps1,Uninstall.cmd,Uninstall.ps1,Install-ServiceMode.cmd,Install-ServiceMode.ps1,Remove-ServiceMode.cmd,Remove-ServiceMode.ps1,FlowLinkUpdate.ps1,README.txt,README.md,docs,FlowLink-icon.png -DestinationPath FlowLink-Windows-x64.zip
+          Compress-Archive -Path FlowLink.exe,FlowLinkService.exe,Install.cmd,Install.ps1,Uninstall.cmd,Uninstall.ps1,Install-ServiceMode.cmd,Install-ServiceMode.ps1,Remove-ServiceMode.cmd,Remove-ServiceMode.ps1,FlowLinkUpdate.ps1,ServiceRegistration.ps1,README.txt,README.md,docs,FlowLink-icon.png -DestinationPath FlowLink-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: FlowLink-Windows-x64

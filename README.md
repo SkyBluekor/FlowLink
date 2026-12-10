@@ -107,3 +107,11 @@ Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA
 - This repository does not include personal pairing credentials or local runtime settings.
 
 Report bugs with sanitized diagnostic logs. Never post pairing codes, secrets or personal clipboard content. For security reports, use a private channel if available.
+
+
+### 0.3.4 — service path and cursor DPI corrections
+
+- Integrate the exact physical-pixel cursor/DPI patch verified locally by the owner at 125% display scaling.
+- Preserve and verify the quoted fixed service executable path during machine installation and subsequent updates using the new installer and updater.
+- Existing 0.3.3 machine installations with the already-corrected quoted path can update both binaries using the existing in-app updater. The legacy updater does not replace scripts: to install the new updater/helper, or repair an unquoted service registration, use the 0.3.4 ZIP and explicitly approved one-time service-mode repair installation. Existing consent values are preserved; unexpected service registrations are rejected.
+- The owner's local verification covered UAC pointer movement, not clicks, keyboard or mixed-DPI monitors. The integrated release still needs a physical upgrade check. Service mode remains an unsigned development preview; independent security review is outstanding.
