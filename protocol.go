@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"strings"
@@ -109,6 +110,24 @@ func writePacket(c net.Conn, p packet) error {
 	}
 	return nil
 }
+// Log only fixed categories, never raw errors containing network addresses or packet data.
+func transportErrorKind(err error) string {
+	var ne net.Error
+	var syntax *json.SyntaxError
+	var shape *json.UnmarshalTypeError
+	switch {
+	case err == nil: return "none"
+	case errors.Is(err, net.ErrClosed): return "socket_closed"
+	case errors.Is(err, io.EOF): return "peer_eof"
+	case errors.Is(err, io.ErrUnexpectedEOF): return "truncated_stream"
+	case errors.Is(err, bufio.ErrBufferFull): return "frame_too_large"
+	case errors.As(err, &syntax), errors.As(err, &shape): return "invalid_json"
+	case errors.As(err, &ne) && ne.Timeout(): return "timeout"
+	case errors.As(err, &ne): return "network_error"
+	default: return "other_io_error"
+	}
+}
+
 func readPacket(r *bufio.Reader) (packet, error) {
 	b, e := r.ReadSlice('\n')
 	if e != nil {

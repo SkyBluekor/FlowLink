@@ -192,6 +192,7 @@ var allowFiles, fileBusy atomic.Bool
 var fileMu sync.Mutex
 var fileStatus = "파일 복사: 연결 후 탐색기에서 Ctrl+C / Ctrl+V"
 var cachedForeground uintptr
+var deferredEdge edgeIntent // UI / low-level hook thread only
 var scale = 96
 
 func scaled(v int) int      { return v * scale / 96 }
@@ -553,7 +554,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			p, e := readPacket(r)
 			if e != nil || !validInput(p) || !still(gen) {
 				if e != nil {
-					diagnostic("input transport read failed")
+					diagnostic(fmt.Sprintf("input transport read failed kind=%s role=%d epoch=%d idle_ms=%d", transportErrorKind(e), rl, epoch, (time.Now().UnixNano()-lastPeer.Load())/int64(time.Millisecond)))
 				} else {
 					diagnostic("input transport invalid or superseded")
 				}
@@ -673,7 +674,7 @@ func drainRemote() {
 func diagnosticWritePacket(c net.Conn, p packet) error {
 	defer diagMark(&diagWrite)()
 	e := writePacket(c,p)
-	if e != nil { diagnostic("transport write failed") } else if p.T == "move" || p.T == "mouse" || p.T == "key" { diagSent.Add(1) }
+	if e != nil { diagnostic("transport write failed kind="+transportErrorKind(e)) } else if p.T == "move" || p.T == "mouse" || p.T == "key" { diagSent.Add(1) }
 	return e
 }
 func queue(p packet) bool {
@@ -691,6 +692,7 @@ func queue(p packet) bool {
 	return true
 }
 func localReturn(notify bool) {
+	deferredEdge = edgeIntent{}
 	if active.Swap(false) {
 		diagnostic(fmt.Sprintf("controller local return notify=%t connected=%t",notify,connected.Load()))
 		anchorSet = false
@@ -821,6 +823,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 		diagLastMove.Store(lastHookMove.UnixNano())
 		diagHook.Add(1)
 	}
+	if typ != wmMouseMove { deferredEdge = edgeIntent{} }
 	base, down, up := mouseButton(typ, m.Data)
 	if down {
 		buttons[base] = true
@@ -865,48 +868,87 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 	if typ == wmMouseMove {
 		old := lastMouse
 		lastMouse = m.Pt
-		if connected.Load() && desktopHandoffAllowed(localInputAvailable(),peerDesktopPaused.Load()) && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load()) && time.Now().After(cooldown) {
-			r := screen()
-			right := side.Load() == 0
-			edge := (right && m.Pt.X >= r.R-1 && m.Pt.X >= old.X) || (!right && m.Pt.X <= r.L && m.Pt.X <= old.X)
-			if edge && r.height() > 1 {
-				if m.Pt.Y <= r.T+10 || m.Pt.Y >= r.B-11 {
-					noteEdge("모서리 보호 · 화면 가장자리 가운데로 이동")
-					return pass(mh, n, wparam, lparam)
-				}
-				if localHeld() {
-					noteEdge("키 또는 버튼 누름 · 놓고 다시 이동")
-					return pass(mh, n, wparam, lparam)
-				}
-				if h, _, _ := foreground.Call(); mode.Load() == 0 && h != cachedForeground && h != 0 {
-					noteEdge("활성 앱 확인 중")
-					return pass(mh, n, wparam, lparam)
-				}
-				if time.Now().UnixNano()-lastPeer.Load() > int64(inputSilenceLimit) {
-					noteEdge("통신 응답 대기 · 복구 후 전환")
-					return pass(mh, n, wparam, lparam)
-				}
-				controlSerial++
-				if queue(packet{T: "enter", N: controlSerial, A: uint32(side.Load()), Y: clamp((m.Pt.Y-r.T)*10000/(r.height()-1), 0, 10000)}) {
-					anchor = point{r.L + r.width()/2, r.T + r.height()/2}
-					activeToken = controlSerial
-					active.Store(true)
-					anchorSet = false
-					if !moveCursor(anchor.X, anchor.Y) {
-						diagnostic("controller anchor placement failed")
-						localReturn(true)
-						return pass(mh,n,wparam,lparam)
-					}
-					anchor = cursor()
-					anchorSet = true
-					noteEdge("노트북 전환 완료")
+		r := screen()
+		s := side.Load()
+		if !edgePoint(s, m.Pt.X, m.Pt.Y, r.L, r.T, r.R, r.B) {
+			deferredEdge = edgeIntent{}
+			if controllerEdgeReady() && atJoiningEdge(s, m.Pt.X, r.L, r.R) && r.height() > 1 {
+				noteEdge("모서리 보호 · 화면 가장자리 가운데로 이동")
+			}
+		} else if controllerEdgeReady() && ((s == 0 && m.Pt.X >= old.X) || (s == 1 && m.Pt.X <= old.X)) {
+			if localHeld() {
+				deferredEdge = edgeIntent{}
+				noteEdge("키 또는 버튼 누름 · 놓고 다시 이동")
+			} else if h, _, _ := foreground.Call(); mode.Load() == 0 && h != cachedForeground && h != 0 {
+				// Remember only real outward movement. Do not query processes in the hook.
+				deferredEdge = edgeIntent{until: time.Now().Add(edgeIntentLifetime), window: h, epoch: linkEpoch.Load(), desktop: desktopGeneration.Load(), side: s}
+				noteEdge("활성 앱 확인 중")
+			} else {
+				deferredEdge = edgeIntent{}
+				if beginEdgeHandoff(m.Pt, r) {
 					return 1
 				}
 			}
+		} else {
+			deferredEdge = edgeIntent{}
 		}
 	}
 	return pass(mh, n, wparam, lparam)
 }
+// Shared gates for immediate and deferred handoff. Never relax game or desktop protection.
+func controllerEdgeReady() bool {
+	return role.Load() == 1 && !active.Load() && mh != 0 && connected.Load() && desktopHandoffAllowed(localInputAvailable(), peerDesktopPaused.Load()) && mode.Load() != 2 && time.Now().After(cooldown)
+}
+
+func beginEdgeHandoff(pos point, r rect) bool {
+	if !controllerEdgeReady() || !edgePoint(side.Load(), pos.X, pos.Y, r.L, r.T, r.R, r.B) || localHeld() {
+		return false
+	}
+	if mode.Load() == 0 {
+		h, _, _ := foreground.Call()
+		if blocked.Load() || (h != 0 && h != cachedForeground) { return false }
+	}
+	if time.Now().UnixNano()-lastPeer.Load() > int64(inputSilenceLimit) {
+		noteEdge("통신 응답 대기 · 복구 후 전환")
+		return false
+	}
+	controlSerial++
+	if !queue(packet{T: "enter", N: controlSerial, A: uint32(side.Load()), Y: clamp((pos.Y-r.T)*10000/(r.height()-1), 0, 10000)}) { return false }
+	anchor = point{r.L + r.width()/2, r.T + r.height()/2}
+	activeToken = controlSerial
+	active.Store(true)
+	anchorSet = false
+	if !moveCursor(anchor.X, anchor.Y) {
+		diagnostic("controller anchor placement failed")
+		localReturn(true)
+		return false
+	}
+	anchor = cursor()
+	anchorSet = true
+	noteEdge("노트북 전환 완료")
+	return true
+}
+
+func retryDeferredEdge() {
+	if deferredEdge.until.IsZero() { return }
+	intent := deferredEdge
+	h, _, _ := foreground.Call()
+	r := screen()
+	pos, ok := readCursorPosition()
+	if !controllerEdgeReady() || mode.Load() != 0 || !ok || localHeld() ||
+		!intent.matches(time.Now(), h, linkEpoch.Load(), desktopGeneration.Load(), side.Load()) ||
+		!edgePoint(side.Load(), pos.X, pos.Y, r.L, r.T, r.R, r.B) {
+		deferredEdge = edgeIntent{}
+		return
+	}
+	if h != cachedForeground { return }
+	deferredEdge = edgeIntent{} // one attempt, never replay a click or drag
+	if blocked.Load() { return }
+	if beginEdgeHandoff(pos, r) {
+		diagnostic("controller deferred edge handoff completed")
+	}
+}
+
 func mouseButton(t, d uint32) (uint32, bool, bool) {
 	switch t {
 	case 0x201:
@@ -937,6 +979,7 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 		return pass(kh, n, wparam, lparam)
 	}
 	up := m.Flags&0x80 != 0
+	if role.Load() == 1 { deferredEdge = edgeIntent{} }
 	if role.Load() != 1 || !active.Load() {
 		if localPasteKey(m.VK, up) {
 			return 1
@@ -1347,7 +1390,7 @@ func uiTick() {
 		}
 		lastPollCursor = cursor()
 	}
-	if tickCount%3 == 0 {
+	if tickCount%3 == 0 || !deferredEdge.until.IsZero() {
 		side.Store(cbGet(sideBox))
 		newMode := cbGet(modeBox)
 		if newMode == 2 && active.Load() {
@@ -1359,13 +1402,19 @@ func uiTick() {
 		customGames.Store(readText(gameBox))
 		h, _, _ := foreground.Call()
 		if h != cachedForeground || tickCount%15 == 0 {
-			var b bool
-			appName, b = activeApp()
-			if blocked.Swap(b) != b {
-				diagnostic(fmt.Sprintf("smart protection active=%t app=%q", b, appName))
+			name, b := activeApp()
+			after, _, _ := foreground.Call()
+			if after == h {
+				appName = name
+				if blocked.Swap(b) != b {
+					diagnostic(fmt.Sprintf("smart protection active=%t app=%q", b, appName))
+				}
+				cachedForeground = h
+			} else {
+				cachedForeground = 0 // classification changed while being read
 			}
-			cachedForeground = h
 		}
+		retryDeferredEdge()
 		if tickCount%15 == 0 {
 			rememberUI()
 		}
