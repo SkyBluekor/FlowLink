@@ -28,3 +28,11 @@ func TestDiscardUnconfirmedInput(t *testing.T) {
 		if got:=discardUnconfirmedInput(c.when,end,c.discrete,c.held);got!=c.want {t.Errorf("%+v: %v",c,got)}
 	}
 }
+
+func TestBlockedForegroundRetry(t *testing.T) {
+	now:=time.Now()
+	if retryBlockedForeground(false,time.Time{},now){t.Fatal("ordinary route should remain cached")}
+	if !retryBlockedForeground(true,time.Time{},now){t.Fatal("missing timestamp")}
+	if retryBlockedForeground(true,now,now.Add(249*time.Millisecond)){t.Fatal("unbounded retry")}
+	if !retryBlockedForeground(true,now,now.Add(250*time.Millisecond)){t.Fatal("blocked route never rechecked")}
+}

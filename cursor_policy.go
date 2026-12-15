@@ -40,3 +40,12 @@ func physicalReturnEdge(side uint32,x,left,right int32) bool {
 	if side==1 {return x>=right-1}
 	return false
 }
+
+// confirmedReturnEdge permits only the same bounded pixel error already
+ // accepted by remoteMoveTo, and only for a requested physical joining edge.
+func confirmedReturnEdge(side uint32, target, observed, left, right int32) bool {
+	if !physicalReturnEdge(side,target,left,right) || observed<left || observed>=right {return false}
+	if side==0 {return int64(observed)-int64(left)<=int64(cursorConfirmTolerance)}
+	if side==1 {return int64(right)-1-int64(observed)<=int64(cursorConfirmTolerance)}
+	return false
+}

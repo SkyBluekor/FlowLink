@@ -1157,9 +1157,17 @@ func handleRemote(p packet) {
 		target:=point{clamp(nx,r.L,r.R-1),clamp(ny,r.T,r.B-1)}
 		if !remoteMoveTo(target,r,cursorMoveConfirmTimeout) {return}
 		eligible := len(remoteHeldButtons) == 0 && len(remoteHeldKeys) == 0 && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load())
-		// Return only when the physical cursor actually reached the joining edge.
-		atEdge:=physicalReturnEdge(remoteSide,remoteLast.X,r.L,r.R)
-		if remoteReturnGuard.update(remoteSide, pos.X, p.X, r.L, r.R, eligible&&atEdge) {
+		// A confirmed move may land up to two pixels short of the requested edge.
+		// Only accept that tolerance after explicitly targeting the joining edge.
+		atEdge:=confirmedReturnEdge(remoteSide,target.X,remoteLast.X,r.L,r.R)
+		startX:=pos.X
+		if atEdge && confirmedReturnEdge(remoteSide,target.X,pos.X,r.L,r.R) {
+			// Avoid losing all outward pressure when Windows repeatedly reports
+			// an otherwise confirmed edge position one pixel inside the screen.
+			if remoteSide==0 && p.X<0 {startX=r.L}
+			if remoteSide==1 && p.X>0 {startX=r.R-1}
+		}
+		if remoteReturnGuard.update(remoteSide, startX, p.X, r.L, r.R, eligible&&atEdge) {
 			diagnostic("receiver deliberate edge return (physical edge)")
 			y := remoteLast.Y
 			releaseRemote()
