@@ -57,6 +57,7 @@ func refreshForegroundRoute() {
 	if foregroundRouteValid && foregroundRoute==k && !retryBlockedForeground(foregroundInputBlocked,foregroundRouteCheckedAt,time.Now()) {return}
 	foregroundRouteCheckedAt=time.Now()
 	changed:=!foregroundRouteValid || foregroundRoute!=k
+	wasBlocked:=foregroundInputBlocked
 	foregroundRoute=k
 	foregroundRouteValid=true
 	foregroundNeedsBroker=false
@@ -66,8 +67,13 @@ func refreshForegroundRoute() {
 	secureCursorValid.Store(false)
 	switch secureinput.QueryForegroundPermission(k.window) {
 	case secureinput.PermissionOrdinary:
+		if wasBlocked {
+			foregroundConfirmedAfter=time.Now()
+			diagnostic("foreground permission recovered: ordinary route")
+		}
 		return
 	case secureinput.PermissionElevated:
+		if wasBlocked {foregroundConfirmedAfter=time.Now()}
 		foregroundIsElevated.Store(true)
 		return
 	}
