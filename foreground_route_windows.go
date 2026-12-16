@@ -21,6 +21,7 @@ var foregroundRouteValid bool
 var foregroundNeedsBroker bool
 var foregroundInputBlocked bool
 var foregroundConfirmedAfter time.Time
+var foregroundRouteCheckedAt time.Time
 var foregroundRouteWake = make(chan struct{}, 1)
 var foregroundMouseDiscardLogged bool
 
@@ -53,24 +54,35 @@ func refreshForegroundRoute() {
 		return
 	}
 	k:=foregroundRouteKey{secureinput.CurrentForeground(),currentSecureClient(),linkEpoch.Load()}
-	if foregroundRouteValid && foregroundRoute==k {return}
+	if foregroundRouteValid && foregroundRoute==k && !retryBlockedForeground(foregroundInputBlocked,foregroundRouteCheckedAt,time.Now()) {return}
+	foregroundRouteCheckedAt=time.Now()
+	changed:=!foregroundRouteValid || foregroundRoute!=k
+	wasBlocked:=foregroundInputBlocked
 	foregroundRoute=k
 	foregroundRouteValid=true
 	foregroundNeedsBroker=false
 	foregroundInputBlocked=false
-	foregroundMouseDiscardLogged=false
+	if changed {foregroundMouseDiscardLogged=false}
 	foregroundIsElevated.Store(false)
 	secureCursorValid.Store(false)
 	switch secureinput.QueryForegroundPermission(k.window) {
 	case secureinput.PermissionOrdinary:
+		if wasBlocked {
+			foregroundConfirmedAfter=time.Now()
+			diagnostic("foreground permission recovered: ordinary route")
+		}
 		return
 	case secureinput.PermissionElevated:
+		if wasBlocked {foregroundConfirmedAfter=time.Now()}
 		foregroundIsElevated.Store(true)
 		return
 	}
 	foregroundNeedsBroker=true
 	foregroundInputBlocked=true
-	if k.client==nil {return}
+	if k.client==nil {
+		if changed {diagnostic("foreground permission unknown: broker unavailable")}
+		return
+	}
 	res,err:=k.client.Probe()
 	foregroundConfirmedAfter=time.Now()
 	if err!=nil {dropSecureClient(k.client);return}
@@ -82,7 +94,7 @@ func refreshForegroundRoute() {
 		foregroundIsElevated.Store(true)
 		rememberSecureCursor(res)
 		diagnostic("foreground token query unavailable: approved broker route")
-	} else {
+	} else if changed {
 		diagnostic("foreground token query unavailable: broker did not approve input")
 	}
 }

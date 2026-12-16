@@ -43,8 +43,9 @@ func inputWorker() {
 			if peerDesktopPaused.Load() && remoteOn.Load() {releaseRemote()}
 			// A cursor move can fail while the sender has stopped emitting
 			// movement packets. Recover on time, not only on the next packet.
-			if !remoteMoveFailureSince.IsZero() {
-				remoteMoveFailed("confirmation timeout")
+			if remoteOn.Load() {
+				retryFailedReleases()
+				checkPendingCursor()
 			}
 			continue
 		}

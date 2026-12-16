@@ -5,7 +5,7 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.3.7 · Windows 10/11 x64. 선택형 관리자 서비스 모드 포함. 실제 두 PC에서 UAC/잠금 화면 동작 검증 및 독립 보안 감사는 아직 필요합니다.
+> Development preview 0.3.8 · Windows 10/11 x64. 선택형 관리자 서비스 모드 포함. 실제 두 PC에서 UAC/잠금 화면 동작 검증 및 독립 보안 감사는 아직 필요합니다.
 
 ## Features / 주요 기능
 
@@ -127,3 +127,11 @@ Observe foreground changes before the next input event to shorten permission-con
 ### 0.3.7 — deferred smart edge handoff
 
 Retry a real outward edge movement after foreground classification, only within 500 ms and on the same window, link, desktop and side. Cancel on pointer departure, key/button/wheel activity or protection. Preserve corner, drag, game and transport safety gates. Record redacted transport error categories. Physical two-PC testing remains pending.
+
+### 0.3.8 — receiver edge confirmation and foreground recovery
+
+A deliberate return may use the existing two-pixel movement confirmation tolerance only when the requested target is the physical joining edge. Preserve the outward pressure threshold and game/held-input checks. Retry a blocked foreground permission classification every 250 ms without relaxing authorization. Physical two-PC validation remains pending.
+
+### 0.3.8 — click/focus transition stability
+
+Keep ordinary OS-checked cursor movement available on the Default desktop during an indeterminate foreground query; unconfirmed clicks/keys and privileged routes still require their existing authorization. Check late cursor confirmation before a safety return, retry only previously injected releases even when stationary, and bound locally coalesced movement to valid wire ranges. Log invalid packet categories and queue-close causes without input contents. Physical two-PC reproduction remains pending.

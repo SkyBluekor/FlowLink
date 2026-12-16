@@ -38,13 +38,16 @@ func logCursorPositionMismatch(target, observed point, readOK bool, sendCount ui
 }
 
 func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
-	if foregroundRouteBlocked(){remoteMoveFailed("foreground permission unconfirmed");return false}
+	remotePendingConfirmation=false
+	routeBlocked:=foregroundRouteBlocked()
+	if routeBlocked && !desktopReady.Load(){remoteMoveFailed("foreground permission unconfirmed");return false}
 	start:=time.Now()
 	axisX:=absoluteMouseAxis(target.X,r.L,r.width())
 	axisY:=absoluteMouseAxis(target.Y,r.T,r.height())
 	var v uintptr
 	var e error
-	if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){
+	useBroker:=!routeBlocked && (privilegedDesktopReady.Load()||foregroundIsElevated.Load())
+	if useBroker {
 		if c:=currentSecureClient();c!=nil{
 			res,err:=c.Inject(secureinput.Request{Kind:secureinput.KindMove,X:axisX,Y:axisY})
 			e=err
@@ -56,6 +59,11 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 	}
 	if v==0 {
 		if !desktopReady.Load(){return false}
+		// A foreground query failure does not change the input desktop.
+		// On Default only, allow ordinary, OS-checked cursor movement; never
+		// use the privileged broker or replay a click on an unconfirmed window.
+		useBroker=false
+		secureCursorValid.Store(false)
 		v,e=wininput.AbsoluteMove(axisX,axisY)
 	}
 	if v!=1 {
@@ -76,7 +84,7 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 		if ok&&cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {break}
 		// An accepted injection already returns the physical cursor position.
 		// Poll the broker only if that position is not yet confirmed.
-		if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}else if err!=nil{dropSecureClient(c)}}}
+		if useBroker {if c:=currentSecureClient();c!=nil{res,err:=c.Probe();if err==nil&&res.Status==secureinput.StatusAccepted{rememberSecureCursor(res)}else if err!=nil{dropSecureClient(c)}}}
 		pos,ok=readCursorPosition()
 		if ok&&cursorPositionMatches(pos.X,pos.Y,target.X,target.Y,cursorConfirmTolerance) {break}
 		if !time.Now().Before(deadline) {break}
@@ -86,16 +94,39 @@ func remoteMoveTo(target point,r rect, confirmTimeout time.Duration) bool {
 		if remoteMoveFailureSince.IsZero() {
 			logCursorPositionMismatch(target,pos,ok,v,time.Since(start),r)
 		}
+		remotePendingConfirmation=true
+		remotePendingTarget=target
 		remoteMoveFailed("position not confirmed")
 		return false
 	}
 	remoteLast=pos
+	clearRemoteMoveFailure()
+	return true
+}
+
+func clearRemoteMoveFailure() {
 	if !remoteMoveFailureSince.IsZero() {
 		diagCursorRecoveries.Add(1)
 		diagnostic("receiver cursor recovered")
 		remoteMoveFailureSince=time.Time{}
 	}
-	return true
+	remotePendingConfirmation=false
+}
+
+// Only confirm an accepted movement late; never inject from the watchdog.
+var remotePendingConfirmation bool
+var remotePendingTarget point
+
+func checkPendingCursor() {
+	if remoteMoveFailureSince.IsZero() || !remoteOn.Load() {return}
+	if remotePendingConfirmation {
+		if pos,ok:=readCursorPosition(); ok && cursorPositionMatches(pos.X,pos.Y,remotePendingTarget.X,remotePendingTarget.Y,cursorConfirmTolerance) {
+			remoteLast=pos
+			clearRemoteMoveFailure()
+			return
+		}
+	}
+	remoteMoveFailed("confirmation timeout")
 }
 
 func remoteMoveFailed(reason string) {
@@ -114,7 +145,7 @@ func remoteMoveFailed(reason string) {
 		y=clamp((pos.Y-r.T)*10000/(r.height()-1),0,10000)
 	}
 	token:=remoteToken
-	diagnostic("receiver safety return: cursor unavailable")
+	diagnostic(fmt.Sprintf("receiver safety return: cursor unavailable reason=%s token=%d link_connected=%t",reason,token,connected.Load()))
 	releaseRemote()
 	queue(packet{T:"return",N:token,Y:y})
 }

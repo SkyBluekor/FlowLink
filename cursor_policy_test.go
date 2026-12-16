@@ -54,3 +54,29 @@ func TestCursorConfirmationWindows(t *testing.T) {
 		t.Fatal("receiver entry should have a longer settling window")
 	}
 }
+
+func TestConfirmedReturnEdge(t *testing.T) {
+	for _, c:=range []struct{side uint32; target,observed int32; want bool}{
+		{0,0,0,true},{0,0,1,true},{0,0,2,true},{0,0,3,false},
+		{1,1919,1919,true},{1,1919,1918,true},{1,1919,1917,true},{1,1919,1916,false},
+		{0,1,1,false},{1,1918,1918,false},{0,0,-1,false},{1,1919,1920,false},{2,0,0,false},
+	} {
+		if got:=confirmedReturnEdge(c.side,c.target,c.observed,0,1920);got!=c.want {t.Errorf("%+v got %t",c,got)}
+	}
+	if !confirmedReturnEdge(0,-1920,-1918,-1920,1920){t.Fatal("negative origin")}
+	if confirmedReturnEdge(0,0,0,0,0){t.Fatal("empty desktop")}
+}
+
+func TestNearEdgeDeliberateReturn(t *testing.T) {
+	for _,side:=range []uint32{0,1} {
+		var g returnGuard
+		edge,dx:=int32(0),int32(-1)
+		if side==1 {edge,dx=1919,1}
+		observed:=edge-dx
+		if !confirmedReturnEdge(side,edge,observed,0,1920){t.Fatal("confirmed edge not recognized")}
+		for i:=0;i<16;i++ {
+			if got:=g.update(side,edge,dx,0,1920,true);got!=(i==15){t.Fatalf("side %d move %d returned=%t",side,i,got)}
+		}
+		for i:=0;i<20;i++ {if g.update(side,edge,dx,0,1920,false){t.Fatal("protected return")}}
+	}
+}

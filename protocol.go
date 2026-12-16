@@ -183,14 +183,15 @@ func (q *eventQueue) push(p packet) bool {
 	}
 	n := len(q.items)
 	if n > 0 && p.T == "move" && q.items[n-1].T == "move" {
-		q.items[n-1].X += p.X
-		q.items[n-1].Y += p.Y
+		q.items[n-1].X = boundedMotionSum(q.items[n-1].X,p.X)
+		q.items[n-1].Y = boundedMotionSum(q.items[n-1].Y,p.Y)
 		return true
 	}
 	if n >= 512 {
 		q.overflow = true
 		return false
 	}
+	if p.T=="move" {p.X=boundedMotionSum(0,p.X);p.Y=boundedMotionSum(0,p.Y)}
 	q.items = append(q.items, p)
 	return true
 }
@@ -246,7 +247,7 @@ func validInput(p packet) bool {
 	case "key":
 		return p.A <= 255 && p.B <= 255 && p.X >= 0 && p.X <= 3
 	case "mouse":
-		return p.A >= 0x201 && p.A <= 0x20e && p.A != 0x203 && p.A != 0x206 && p.A != 0x209 && p.A != 0x20d
+		return validMouseMessage(p.A)
 	case "leave", "return", "ping", "pong":
 		return true
 	case "clip":
@@ -281,5 +282,26 @@ func pruneReleased(keys map[uint32]bool, down func(uint32) bool) {
 		if !down(k) {
 			delete(keys, k)
 		}
+	}
+}
+
+func validMouseMessage(message uint32) bool {
+	return message>=0x201 && message<=0x20e && message!=0x203 && message!=0x206 && message!=0x209 && message!=0x20d
+}
+
+// Saturate only locally generated/coalesced motion. Invalid wire packets
+// remain rejected by validInput. Use wide arithmetic before clamping.
+func boundedMotionSum(a,b int32) int32 {
+	v:=int64(a)+int64(b)
+	if v>100000 {return 100000}
+	if v< -100000 {return -100000}
+	return int32(v)
+}
+
+// Keep arbitrary peer strings and all input contents out of diagnostics.
+func inputPacketCategory(t string) string {
+	switch t {
+	case "enter","move","mouse","key","leave","return","ping","pong","clip","clipfiles","clipimage":return t
+	default:return "unknown"
 	}
 }

@@ -556,7 +556,11 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 				if e != nil {
 					diagnostic(fmt.Sprintf("input transport read failed kind=%s role=%d epoch=%d idle_ms=%d", transportErrorKind(e), rl, epoch, (time.Now().UnixNano()-lastPeer.Load())/int64(time.Millisecond)))
 				} else {
-					diagnostic("input transport invalid or superseded")
+					if !still(gen) {
+						diagnostic("input transport session superseded")
+					} else {
+						diagnostic("input transport invalid packet category="+inputPacketCategory(p.T))
+					}
 				}
 				return
 			}
@@ -566,6 +570,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			case "ping":
 				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updatePeerDesktop(p.A);notePeerVersion(p.S)}
 				if !q.push(packet{T: "pong", N: p.N, A:desktopFeatureBits(desktopReady.Load(),privilegedDesktopReady.Load()),S:appVersion}) {
+					diagnostic("input transport closing: pong queue overflow")
 					return
 				}
 			case "pong":
@@ -613,6 +618,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 		case <-tick.C:
 			items, overflow := q.drain()
 			if overflow {
+				diagnostic("input transport closing: outgoing queue overflow")
 				return
 			}
 			for _, p := range items {
@@ -853,6 +859,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 			}
 			return 1
 		}
+		if !validMouseMessage(typ) {return pass(mh,n,wparam,lparam)}
 		if down {
 			suppressedMouse[base] = true
 		}
@@ -1097,6 +1104,7 @@ func releaseRemote() {
 		remoteOn.Store(false)
 		remoteReturnGuard=returnGuard{}
 		remoteMoveFailureSince=time.Time{}
+		remotePendingConfirmation=false
 		suppressRemoteV=false
 		clearInjectionWarning()
 		return
@@ -1115,6 +1123,7 @@ func releaseRemote() {
 	remoteOn.Store(false)
 	remoteReturnGuard = returnGuard{}
 	remoteMoveFailureSince = time.Time{}
+	remotePendingConfirmation=false
 	suppressRemoteV = false
 	clearInjectionWarning()
 }
@@ -1157,9 +1166,17 @@ func handleRemote(p packet) {
 		target:=point{clamp(nx,r.L,r.R-1),clamp(ny,r.T,r.B-1)}
 		if !remoteMoveTo(target,r,cursorMoveConfirmTimeout) {return}
 		eligible := len(remoteHeldButtons) == 0 && len(remoteHeldKeys) == 0 && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load())
-		// Return only when the physical cursor actually reached the joining edge.
-		atEdge:=physicalReturnEdge(remoteSide,remoteLast.X,r.L,r.R)
-		if remoteReturnGuard.update(remoteSide, pos.X, p.X, r.L, r.R, eligible&&atEdge) {
+		// A confirmed move may land up to two pixels short of the requested edge.
+		// Only accept that tolerance after explicitly targeting the joining edge.
+		atEdge:=confirmedReturnEdge(remoteSide,target.X,remoteLast.X,r.L,r.R)
+		startX:=pos.X
+		if atEdge && confirmedReturnEdge(remoteSide,target.X,pos.X,r.L,r.R) {
+			// Avoid losing all outward pressure when Windows repeatedly reports
+			// an otherwise confirmed edge position one pixel inside the screen.
+			if remoteSide==0 && p.X<0 {startX=r.L}
+			if remoteSide==1 && p.X>0 {startX=r.R-1}
+		}
+		if remoteReturnGuard.update(remoteSide, startX, p.X, r.L, r.R, eligible&&atEdge) {
 			diagnostic("receiver deliberate edge return (physical edge)")
 			y := remoteLast.Y
 			releaseRemote()
@@ -1172,6 +1189,9 @@ func handleRemote(p packet) {
 		}
 		if remotePasteKey(p) {
 			return
+		}
+		if p.X&2==0 {
+			if _,pending:=failedKeyUps[p.A];pending {return}
 		}
 		if !injectKey(p, false) {
 			noteInjectionFailure("keyboard")
@@ -1197,6 +1217,10 @@ func handleRemote(p packet) {
 			b,_,up:=mouseButton(p.A,p.B)
 			if _,held:=remoteHeldButtons[b];!up||!held{return}
 		}
+		b, down, up := mouseButton(p.A, p.B)
+		if down {
+			if _,pending:=failedMouseUps[b];pending {return}
+		}
 		f := mouseFlags(p.A)
 		if f == 0 {
 			return
@@ -1211,7 +1235,6 @@ func handleRemote(p packet) {
 			return
 		}
 		clearInjectionWarning()
-		b, down, up := mouseButton(p.A, p.B)
 		delete(failedMouseUps, b)
 		if down {
 			remoteHeldButtons[b] = p
