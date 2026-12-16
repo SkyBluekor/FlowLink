@@ -556,7 +556,11 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 				if e != nil {
 					diagnostic(fmt.Sprintf("input transport read failed kind=%s role=%d epoch=%d idle_ms=%d", transportErrorKind(e), rl, epoch, (time.Now().UnixNano()-lastPeer.Load())/int64(time.Millisecond)))
 				} else {
-					diagnostic("input transport invalid or superseded")
+					if !still(gen) {
+						diagnostic("input transport session superseded")
+					} else {
+						diagnostic("input transport invalid packet category="+inputPacketCategory(p.T))
+					}
 				}
 				return
 			}
@@ -566,6 +570,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			case "ping":
 				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updatePeerDesktop(p.A);notePeerVersion(p.S)}
 				if !q.push(packet{T: "pong", N: p.N, A:desktopFeatureBits(desktopReady.Load(),privilegedDesktopReady.Load()),S:appVersion}) {
+					diagnostic("input transport closing: pong queue overflow")
 					return
 				}
 			case "pong":
@@ -613,6 +618,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 		case <-tick.C:
 			items, overflow := q.drain()
 			if overflow {
+				diagnostic("input transport closing: outgoing queue overflow")
 				return
 			}
 			for _, p := range items {
@@ -853,6 +859,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 			}
 			return 1
 		}
+		if !validMouseMessage(typ) {return pass(mh,n,wparam,lparam)}
 		if down {
 			suppressedMouse[base] = true
 		}
@@ -1097,6 +1104,7 @@ func releaseRemote() {
 		remoteOn.Store(false)
 		remoteReturnGuard=returnGuard{}
 		remoteMoveFailureSince=time.Time{}
+		remotePendingConfirmation=false
 		suppressRemoteV=false
 		clearInjectionWarning()
 		return
@@ -1115,6 +1123,7 @@ func releaseRemote() {
 	remoteOn.Store(false)
 	remoteReturnGuard = returnGuard{}
 	remoteMoveFailureSince = time.Time{}
+	remotePendingConfirmation=false
 	suppressRemoteV = false
 	clearInjectionWarning()
 }
@@ -1181,6 +1190,9 @@ func handleRemote(p packet) {
 		if remotePasteKey(p) {
 			return
 		}
+		if p.X&2==0 {
+			if _,pending:=failedKeyUps[p.A];pending {return}
+		}
 		if !injectKey(p, false) {
 			noteInjectionFailure("keyboard")
 			if p.X&2 != 0 {
@@ -1205,6 +1217,10 @@ func handleRemote(p packet) {
 			b,_,up:=mouseButton(p.A,p.B)
 			if _,held:=remoteHeldButtons[b];!up||!held{return}
 		}
+		b, down, up := mouseButton(p.A, p.B)
+		if down {
+			if _,pending:=failedMouseUps[b];pending {return}
+		}
 		f := mouseFlags(p.A)
 		if f == 0 {
 			return
@@ -1219,7 +1235,6 @@ func handleRemote(p packet) {
 			return
 		}
 		clearInjectionWarning()
-		b, down, up := mouseButton(p.A, p.B)
 		delete(failedMouseUps, b)
 		if down {
 			remoteHeldButtons[b] = p

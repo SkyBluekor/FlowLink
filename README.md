@@ -131,3 +131,7 @@ Retry a real outward edge movement after foreground classification, only within 
 ### 0.3.8 — receiver edge confirmation and foreground recovery
 
 A deliberate return may use the existing two-pixel movement confirmation tolerance only when the requested target is the physical joining edge. Preserve the outward pressure threshold and game/held-input checks. Retry a blocked foreground permission classification every 250 ms without relaxing authorization. Physical two-PC validation remains pending.
+
+### 0.3.8 — click/focus transition stability
+
+Keep ordinary OS-checked cursor movement available on the Default desktop during an indeterminate foreground query; unconfirmed clicks/keys and privileged routes still require their existing authorization. Check late cursor confirmation before a safety return, retry only previously injected releases even when stationary, and bound locally coalesced movement to valid wire ranges. Log invalid packet categories and queue-close causes without input contents. Physical two-PC reproduction remains pending.

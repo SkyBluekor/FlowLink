@@ -132,3 +132,24 @@ func TestPruneReleased(t *testing.T) {
 		t.Fatal(keys)
 	}
 }
+
+func TestCoalescedMotionRemainsWireValid(t *testing.T) {
+	var q eventQueue
+	for i:=0;i<1000;i++{if !q.push(packet{T:"move",X:2000,Y:-2000}){t.Fatal("unexpected overflow")}}
+	items,overflow:=q.drain()
+	if overflow||len(items)!=1||!validInput(items[0])||items[0].X!=100000||items[0].Y!= -100000{t.Fatal(items,overflow)}
+	if boundedMotionSum(2147483647,2147483647)!=100000||boundedMotionSum(-2147483648,-2147483648)!= -100000{t.Fatal("arithmetic overflow")}
+	q.push(packet{T:"move",X:200000})
+	items,_=q.drain()
+	if !validInput(items[0]){t.Fatal("invalid first move")}
+	if validInput(packet{T:"move",X:100001}){t.Fatal("invalid wire move accepted")}
+}
+func TestHookMouseMessageFilter(t *testing.T) {
+	for _,v:=range []uint32{0x201,0x202,0x204,0x205,0x207,0x208,0x20a,0x20b,0x20c,0x20e}{
+		if !validMouseMessage(v)||!validInput(packet{T:"mouse",A:v}){t.Fatalf("lost mouse message %#x",v)}
+	}
+	for _,v:=range []uint32{0,0x200,0x203,0x206,0x209,0x20d,0x20f}{
+		if validMouseMessage(v)||validInput(packet{T:"mouse",A:v}){t.Fatalf("accepted invalid message %#x",v)}
+	}
+	if inputPacketCategory("private")!="unknown"||inputPacketCategory("mouse")!="mouse"{t.Fatal("invalid diagnostic category")}
+}
