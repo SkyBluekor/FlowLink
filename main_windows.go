@@ -1086,18 +1086,44 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 }
 
 // INPUT union is 40 bytes on Windows x64. KEYBDINPUT/MOUSEINPUT share offset 8.
-func injectMouse(flags,data uint32) bool {
-	if foregroundRouteBlocked(){return false}
-	if privilegedDesktopReady.Load()||foregroundIsElevated.Load(){
-		if c:=currentSecureClient();c!=nil{
-			r,e:=c.Inject(secureinput.Request{Kind:secureinput.KindMouse,Flags:flags,Data:data})
-			if e==nil&&r.Status==secureinput.StatusAccepted{rememberSecureCursor(r);return true}
-			if e!=nil{dropSecureClient(c)}
-			if !desktopReady.Load()||foregroundNeedsBroker{return false}
-		}else if !desktopReady.Load()||foregroundNeedsBroker{return false}
+func injectMouse(flags, data uint32) bool {
+	if foregroundRouteBlocked() {
+		return false
 	}
-	if !desktopReady.Load(){return false}
-	return wininput.Mouse(flags,data)
+	broker := currentSecureClient()
+	kind := secureinput.KindMouse
+	useBroker := privilegedDesktopReady.Load() || foregroundIsElevated.Load()
+	targetPermission := secureinput.PermissionOrdinary
+	if !useBroker && broker != nil && desktopReady.Load() && secureinput.MouseTargetButton(flags, data) {
+		target := secureinput.CurrentMouseTarget()
+		if target.PID != 0 && target.PID != foregroundRoute.window.PID {
+			targetPermission = secureinput.QueryWindowPermission(target)
+			useBroker = targetPermission != secureinput.PermissionOrdinary
+			kind = secureinput.KindMouseTarget
+		}
+	}
+	if useBroker {
+		if broker != nil {
+			result, err := broker.Inject(secureinput.Request{Kind: kind, Flags: flags, Data: data})
+			if err == nil && result.Status == secureinput.StatusAccepted {
+				rememberSecureCursor(result)
+				return true
+			}
+			if err != nil {
+				dropSecureClient(broker)
+			}
+			// A denied target with unknown permission can still accept
+			// ordinary Windows input. An ambiguous delivery must end here.
+			if kind == secureinput.KindMouseTarget &&
+				(err != nil || result.Status != secureinput.StatusDenied || targetPermission == secureinput.PermissionElevated) {
+				return false
+			}
+		}
+		if foregroundNeedsBroker {
+			return false
+		}
+	}
+	return desktopReady.Load() && wininput.Mouse(flags, data)
 }
 func injectKey(p packet,forceUp bool) bool {
 	if foregroundRouteBlocked(){return false}

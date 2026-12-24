@@ -17,6 +17,8 @@ func TestRequestRoundTrip(t *testing.T){
 		{Kind:KindKey,VK:65,ForceUp:true,Sequence:4},
 		{Kind: KindMouse, Flags: 0x0800, Data: 120, Sequence: 5},
 		{Kind: KindMouse, Flags: 0x1000, Data: 0xffffff88, Sequence: 6},
+		{Kind: KindMouseTarget, Flags: 0x0002, Sequence: 7},
+		{Kind: KindMouseTarget, Flags: 0x0100, Data: 2, Sequence: 8},
 	}{
 		b,e:=r.Encode();if e!=nil{t.Fatal(e)}
 		got,e:=DecodeRequest(b);if e!=nil||got!=r{t.Fatalf("%+v != %+v (%v)",got,r,e)}
@@ -45,6 +47,27 @@ func TestRejectUnsupportedMouseFlags(t *testing.T) {
 		}
 		if _, err := DecodeRequest(frame); err == nil {
 			t.Errorf("accepted unsupported mouse flags %#x", flags)
+		}
+	}
+}
+
+func TestTargetedMouseRejectsNonButtonInput(t *testing.T) {
+	for _, request := range []Request{
+		{Flags: 0x0001},
+		{Flags: 0x0800, Data: 120},
+		{Flags: 0x0002 | 0x0004},
+		{Flags: 0x0080, Data: 3},
+		{Flags: 0x0002, X: 10},
+		{Flags: 0x0002, VK: 13},
+	} {
+		request.Kind = KindMouseTarget
+		request.Sequence = 1
+		frame, err := request.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DecodeRequest(frame); err == nil {
+			t.Errorf("accepted invalid targeted mouse request %+v", request)
 		}
 	}
 }
