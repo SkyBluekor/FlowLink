@@ -22,6 +22,8 @@ var getObjectInfo=agentU.NewProc("GetUserObjectInformationW")
 var getForeground=agentU.NewProc("GetForegroundWindow")
 var getWindowPID=agentU.NewProc("GetWindowThreadProcessId")
 var getPhysicalCursor=agentU.NewProc("GetPhysicalCursorPos")
+var windowFromPhysicalPoint = agentU.NewProc("WindowFromPhysicalPoint")
+var getGUIThreadInfo = agentU.NewProc("GetGUIThreadInfo")
 var openProcess=agentK.NewProc("OpenProcess")
 var closeHandle=agentK.NewProc("CloseHandle")
 var queryImage=agentK.NewProc("QueryFullProcessImageNameW")
@@ -30,6 +32,35 @@ var getTokenInfo=syscall.NewLazyDLL("advapi32.dll").NewProc("GetTokenInformation
 
 type nativePoint struct{X,Y int32}
 type tokenElevation struct{Elevated uint32}
+
+type guiThreadInfo struct {
+	size, flags                                       uint32
+	active, focus, capture, menuOwner, moveSize, caret uintptr
+	caretRect                                         [4]int32
+}
+
+// CurrentMouseTarget checks the active input queue's mouse capture first.
+// With no capture, the window at the local physical cursor receives the button.
+func CurrentMouseTarget() WindowIdentity {
+	var info guiThreadInfo
+	info.size = uint32(unsafe.Sizeof(info))
+	ok, _, _ := getGUIThreadInfo.Call(0, uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		return WindowIdentity{}
+	}
+	if info.capture != 0 {
+		return windowIdentity(info.capture)
+	}
+	var pos nativePoint
+	ok, _, _ = getPhysicalCursor.Call(uintptr(unsafe.Pointer(&pos)))
+	if ok == 0 {
+		return WindowIdentity{}
+	}
+	// Windows amd64 passes the eight-byte POINT by value in one register.
+	arg := uint64(uint32(pos.X)) | uint64(uint32(pos.Y))<<32
+	h, _, _ := windowFromPhysicalPoint.Call(uintptr(arg))
+	return windowIdentity(h)
+}
 
 func setAgentDPIAwareness() {
 	setThreadContext := agentU.NewProc("SetThreadDpiAwarenessContext")
@@ -67,32 +98,37 @@ func processName(pid uint32) string {
 	return strings.ToLower(filepath.Base(syscall.UTF16ToString(buf[:n])))
 }
 func foregroundSurface(desktop string) uint32 {
-	h,_,_:=getForeground.Call()
-	if h==0{return 0}
-	var pid uint32
-	getWindowPID.Call(h,uintptr(unsafe.Pointer(&pid)))
-	if pid==0{return 0}
-	name:=processName(pid)
+	target := CurrentForeground()
+	if target.PID == 0 {
+		return 0
+	}
 	if strings.EqualFold(desktop,"Winlogon") {
-		switch name {
+		switch processName(target.PID) {
 		case "consent.exe": return 2 // UAC secure desktop
 		case "logonui.exe": return 3 // Windows lock/logon screen
 		default: return 0
 		}
 	}
-	if !strings.EqualFold(desktop,"Default"){return 0}
-	p,_,_:=openProcess.Call(0x1000,0,uintptr(pid))
-	if p==0{return 0}
-	defer closeHandle.Call(p)
-	var token uintptr
-	ok,_,_:=openToken.Call(p,0x0008,uintptr(unsafe.Pointer(&token))) // TOKEN_QUERY
-	if ok==0{return 0}
-	defer closeHandle.Call(token)
-	var e tokenElevation
-	var needed uint32
-	ok,_,_ = getTokenInfo.Call(token,20,uintptr(unsafe.Pointer(&e)),unsafe.Sizeof(e),uintptr(unsafe.Pointer(&needed)))
-	if ok==0||e.Elevated==0{return 0}
-	return 1 // elevated application on the ordinary desktop
+	if strings.EqualFold(desktop, "Default") && QueryWindowPermission(target) == PermissionElevated {
+		return 1
+	}
+	return 0
+}
+
+func authorizedSurface(desktop string, r Request) uint32 {
+	if r.Kind != KindMouseTarget {
+		return foregroundSurface(desktop)
+	}
+	if desktop != "Default" || r.AllowedScopes&1 == 0 {
+		return 0
+	}
+	// Only the agent's own hit test can authorize this mouse request.
+	target := CurrentMouseTarget()
+	if QueryWindowPermission(target) == PermissionElevated &&
+		CurrentMouseTarget() == target && currentInputDesktop() == desktop {
+		return 1
+	}
+	return 0
 }
 func writeFrame(w io.Writer,b []byte)error{n,e:=w.Write(b);if e!=nil{return e};if n!=len(b){return io.ErrShortWrite};return nil}
 func readFrame(r io.Reader,n int)([]byte,error){b:=make([]byte,n);_,e:=io.ReadFull(r,b);return b,e}
@@ -112,13 +148,13 @@ func RunAgent(pipeName,desktop string) error {
 		r,e:=DecodeRequest(b);if e!=nil{return e}
 		result:=Response{Status:StatusInactive,Sequence:r.Sequence}
 		if strings.EqualFold(currentInputDesktop(),desktop) {
-			result.Surface=foregroundSurface(desktop)
+			result.Surface=authorizedSurface(desktop,r)
 			if result.Surface!=0 && r.AllowedScopes&(1<<(result.Surface-1))!=0 {
 				ok:=false
 				switch r.Kind {
 				case KindMove:
 					n,err:=wininput.AbsoluteMove(r.X,r.Y);ok=n==1&&err==nil
-				case KindMouse:
+				case KindMouse, KindMouseTarget:
 					ok=wininput.Mouse(r.Flags,r.Data)
 				case KindKey:
 					ok=wininput.Key(uint32(r.VK),uint32(r.Scan),int32(r.WireFlags),r.ForceUp)

@@ -128,13 +128,17 @@ func (c *Client) Close(){
 	c.lastHealth.Store(0)
 	if c.closed.CompareAndSwap(false,true)&&c.file!=nil{_ = c.file.Close()}
 }
-// ForegroundIdentity is a read-only snapshot; it never grants input permission.
-type ForegroundIdentity struct { Window uintptr; PID uint32 }
-func CurrentForeground() ForegroundIdentity {
+// WindowIdentity is a read-only snapshot; the desktop agent authorizes input.
+type WindowIdentity struct { Window uintptr; PID uint32 }
+func CurrentForeground() WindowIdentity {
 	h,_,_:=getForeground.Call()
+	return windowIdentity(h)
+}
+
+func windowIdentity(h uintptr) WindowIdentity {
 	var pid uint32
 	if h!=0 { getWindowPID.Call(h,uintptr(unsafe.Pointer(&pid))) }
-	return ForegroundIdentity{h,pid}
+	return WindowIdentity{h,pid}
 }
 
 // ForegroundPermission distinguishes a successful ordinary-token query from
@@ -145,7 +149,7 @@ const (
 	PermissionOrdinary
 	PermissionElevated
 )
-func QueryForegroundPermission(id ForegroundIdentity) ForegroundPermission {
+func QueryWindowPermission(id WindowIdentity) ForegroundPermission {
 	if id.Window==0 {return PermissionOrdinary}
 	if id.PID==0 {return PermissionUnknown}
 	p,_,_:=openProcess.Call(0x1000,0,uintptr(id.PID))

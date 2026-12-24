@@ -12,7 +12,7 @@ import (
 // Receiver worker owns this cache. A connection or foreground identity
 // change invalidates it. The service still checks consent on every input.
 type foregroundRouteKey struct {
-	window secureinput.ForegroundIdentity
+	window secureinput.WindowIdentity
 	client *secureinput.Client
 	epoch uint64
 }
@@ -71,7 +71,7 @@ func refreshForegroundRoute() {
 	if changed {foregroundMouseDiscardLogged=false}
 	foregroundIsElevated.Store(false)
 	secureCursorValid.Store(false)
-	switch secureinput.QueryForegroundPermission(k.window) {
+	switch secureinput.QueryWindowPermission(k.window) {
 	case secureinput.PermissionOrdinary:
 		if wasBlocked {
 			foregroundConfirmedAfter=time.Now()
