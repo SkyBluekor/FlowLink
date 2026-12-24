@@ -26,7 +26,13 @@ var foregroundRouteWake = make(chan struct{}, 1)
 var foregroundMouseDiscardLogged bool
 
 var foregroundEventCallback = syscall.NewCallback(func(_ uintptr, _ uint32, _ uintptr, _ int32, _ int32, _ uint32, _ uint32) uintptr {
-	if connected.Load() && role.Load() == 2 {
+	switch role.Load() {
+	case 1:
+		requestControllerForegroundRefresh()
+	case 2:
+		if !connected.Load() {
+			break
+		}
 		select {
 		case foregroundRouteWake <- struct{}{}:
 		default:

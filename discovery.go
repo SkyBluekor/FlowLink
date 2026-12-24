@@ -21,15 +21,18 @@ func discoveryServer(pin string, done <-chan struct{}) {
 		}
 	}
 }
-func discoverPeer(pin string) string {
+func discoverPeer(pin string) (string, error) {
 	c, e := net.ListenUDP("udp4", nil)
 	if e != nil {
-		return ""
+		return "", &connectionError{"discovery_socket", e}
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(900 * time.Millisecond))
+	if e := c.SetDeadline(time.Now().Add(900 * time.Millisecond)); e != nil {
+		return "", &connectionError{"discovery_deadline", e}
+	}
 	msg := []byte("FLDISC1|" + pin)
-	c.WriteToUDP(msg, &net.UDPAddr{IP: net.IPv4bcast, Port: 47642})
+	_, sendErr := c.WriteToUDP(msg, &net.UDPAddr{IP: net.IPv4bcast, Port: 47642})
+	sent := sendErr == nil
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
 		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
@@ -49,17 +52,22 @@ func discoverPeer(pin string) string {
 			for j := 0; j < 4; j++ {
 				b[j] = ip[j] | ^n.Mask[j]
 			}
-			c.WriteToUDP(msg, &net.UDPAddr{IP: b, Port: 47642})
+			if _, e := c.WriteToUDP(msg, &net.UDPAddr{IP: b, Port: 47642}); e == nil {
+				sent = true
+			}
 		}
+	}
+	if !sent {
+		return "", &connectionError{"discovery_send", sendErr}
 	}
 	buf := make([]byte, 128)
 	for {
 		n, a, e := c.ReadFromUDP(buf)
 		if e != nil {
-			return ""
+			return "", &connectionError{"discovery_reply", e}
 		}
 		if strings.TrimSpace(string(buf[:n])) == "FLHERE1|"+pin {
-			return net.JoinHostPort(a.IP.String(), port)
+			return net.JoinHostPort(a.IP.String(), port), nil
 		}
 	}
 }

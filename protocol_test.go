@@ -2,6 +2,8 @@ package main
 
 import (
 	"crypto/tls"
+	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -112,12 +114,36 @@ func TestBadAuth(t *testing.T) {
 	if c, _, e := dial(bad); e == nil {
 		c.Close()
 		t.Fatal("invalid pin accepted")
+	} else if got := connectionFailure("dial", e); !strings.Contains(got, "stage=tls_handshake kind=fingerprint_mismatch") {
+		t.Fatalf("missing TLS failure reason: %s", got)
 	}
 	bad.Pin = pin
 	bad.Secret = "invalid"
 	if c, _, e := dial(bad); e == nil {
 		c.Close()
 		t.Fatal("invalid secret accepted")
+	} else if got := connectionFailure("dial", e); !strings.Contains(got, "stage=auth_reply") {
+		t.Fatalf("missing auth failure stage: %s", got)
+	}
+}
+
+func TestConnectionFailureOmitsAddress(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := dial(pairing{Addr: addr})
+	if err == nil {
+		c.Close()
+		t.Fatal("closed listener accepted connection")
+	}
+	got := connectionFailure("dial", err)
+	if !strings.Contains(got, "stage=tcp_connect") || strings.Contains(got, addr) {
+		t.Fatalf("unexpected connection diagnostic: %s", got)
 	}
 }
 

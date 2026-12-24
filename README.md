@@ -5,7 +5,7 @@
   <p>한 세트의 마우스와 키보드로 두 Windows PC를 자연스럽게 제어하세요.</p>
 </div>
 
-> Development preview 0.3.8 · Windows 10/11 x64. 선택형 관리자 서비스 모드 포함. 실제 두 PC에서 UAC/잠금 화면 동작 검증 및 독립 보안 감사는 아직 필요합니다.
+> Development preview 0.3.9 · Windows 10/11 x64. 선택형 관리자 서비스 모드 포함. 실제 두 PC에서 UAC/잠금 화면 동작 검증 및 독립 보안 감사는 아직 필요합니다.
 
 ## Features / 주요 기능
 
@@ -44,6 +44,12 @@ Portable protocol and queue tests: `go test ./...`. To rebuild the checked-in Wi
 ## Freeze diagnostics / 멈춤 진단
 
 Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA%\FlowLink\diagnostics.log` and `diagnostics.log.1` (approximately 4 MiB each). A background watchdog samples every second and records periodic snapshots every five seconds, and faster during detected stalls. The tray menu includes **멈춤 진단 기록** and **진단 로그 폴더**. Provide both PCs' logs after a freeze. Snapshots contain aggregate input counters, queue depth, control state, RTT, UI/clipboard/transport/receiver work duration, cursor failures, active file transfer count, CPU load and available RAM. Only when cursor placement cannot be confirmed, a diagnostic event records requested/observed cursor coordinates, virtual-screen/clip rectangles and the foreground process name; normal mouse movement and keystroke values, clipboard contents, file names and pairing codes are not logged. Movement coalescing means queued/sent/processed counts are not directly comparable packet-for-packet. A full process or OS hang may prevent recording until recovery. GPU utilization is not sampled.
+
+## 0.3.9 changes
+
+- Restore the controller cursor once when returning control. Retry a temporary placement failure while the mouse is still parked on the same input desktop.
+- Recheck smart protection on foreground changes and retry a pending edge handoff as soon as the active window is classified.
+- Record the stage, error category, OS error code when available, and elapsed time for connection and LAN discovery failures. Connection diagnostics omit addresses and pairing data.
 
 ## 0.3.3 changes — broker authentication and liveness
 

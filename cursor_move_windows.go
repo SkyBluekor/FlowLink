@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"flowlink/internal/secureinput"
 	"flowlink/internal/wininput"
@@ -15,11 +16,102 @@ var diagCursorLastError atomic.Int64
 var diagCursorLastLog atomic.Int64
 var diagCursorRecoveries atomic.Uint64
 
+type cursorReturn struct {
+	parked, target point
+	desktop        uint64
+	until, retryAt time.Time
+}
+
+var pendingCursorReturn cursorReturn // UI thread only
+var handoffEntryY int32             // UI thread only
+
+func controllerReturnTarget(r rect, side, entryY int32, peerY *int32) point {
+	inset := min(int32(12), (r.width()-1)/2)
+	x := r.R - 1 - inset
+	if side == 1 {
+		x = r.L + inset
+	}
+	y := clamp(entryY, r.T, r.B-1)
+	if peerY != nil {
+		y = r.T + int32(int64(clamp(*peerY, 0, 10000))*int64(r.height()-1)/10000)
+	}
+	return point{x, y}
+}
+
+func scheduleCursorReturn(peerY *int32) {
+	r := screen()
+	if r.width() <= 0 || r.height() <= 0 {
+		return
+	}
+	pendingCursorReturn = cursorReturn{
+		parked:  anchor,
+		target:  controllerReturnTarget(r, side.Load(), handoffEntryY, peerY),
+		desktop: desktopGeneration.Load(),
+		until:   time.Now().Add(150 * time.Millisecond),
+	}
+	post.Call(hwnd, wmCursorReturn, 0, 0)
+}
+
+func (p cursorReturn) valid(now time.Time, desktop uint64, pos point) bool {
+	return now.Before(p.until) && p.desktop == desktop && p.parked == pos
+}
+
+func processCursorReturn() {
+	p := pendingCursorReturn
+	now := time.Now()
+	if p.until.IsZero() || now.Before(p.retryAt) {
+		return
+	}
+	pendingCursorReturn = cursorReturn{}
+	if active.Load() || !desktopReady.Load() || !inputDesktopReady() {
+		return
+	}
+	pos, ok := readCursorPosition()
+	if !ok || !p.valid(now, desktopGeneration.Load(), pos) {
+		return
+	}
+	if !cursorTargetAllowed(p.target) {
+		diagnostic("controller cursor return skipped reason=cursor_clipped")
+		return
+	}
+	if setControllerCursor(p.target, "return") {
+		lastMouse = cursor()
+		lastPollCursor = lastMouse
+		missedHookSamples = 0
+		if !p.retryAt.IsZero() {
+			diagCursorRecoveries.Add(1)
+			diagnostic("controller cursor return recovered")
+		}
+	} else if p.retryAt.IsZero() {
+		p.retryAt = now.Add(20 * time.Millisecond)
+		pendingCursorReturn = p
+	}
+}
+
+func cursorTargetAllowed(target point) bool {
+	var clip rect
+	ok, _, _ := clipRect.Call(ptr(&clip))
+	return ok == 0 || (target.X >= clip.L && target.X < clip.R && target.Y >= clip.T && target.Y < clip.B)
+}
+
+func setControllerCursor(target point, action string) bool {
+	ok, _, err := setCursor.Call(uintptr(target.X), uintptr(target.Y))
+	if ok == 0 {
+		recordCursorFailure("SetCursorPos("+action+")", err)
+		return false
+	}
+	return true
+}
+
 func recordCursorFailure(api string, err error) {
 	diagCursorFailures.Add(1)
 	now:=time.Now().UnixNano()
 	old:=diagCursorLastLog.Load()
 	if now-old>int64(time.Second)&&diagCursorLastLog.CompareAndSwap(old,now) {
+		if err == syscall.Errno(0) {
+			diagnostic(fmt.Sprintf("cursor operation failed api=%s error=no_win32_error", api))
+			return
+		}
 		diagnostic(fmt.Sprintf("cursor operation failed api=%s error=%v",api,err))
 	}
 }

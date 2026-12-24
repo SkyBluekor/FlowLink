@@ -156,18 +156,14 @@ func readCursorPosition() (point,bool) {
 	return p,ok!=0
 }
 func cursor() point { p,_:=readCursorPosition();return p }
-func moveCursor(x, y int32) bool {
-	ok,_,e:=setCursor.Call(uintptr(x),uintptr(y))
-	if ok==0 { recordCursorFailure("SetCursorPos",e);return false }
-	return true
-}
-
 const (
 	wmDestroy   = 2
 	wmClose     = 0x10
 	wmCommand   = 0x111
 	wmTimer     = 0x113
 	wmApp       = 0x8000
+	wmForegroundRefresh = wmApp + 7
+	wmCursorReturn      = wmApp + 8
 	wmMouseMove = 0x200
 	idReceive   = 101
 	idConnect   = 102
@@ -320,7 +316,7 @@ func stopSession() {
 	secureCursorValid.Store(false)
 	linkEpoch.Add(1)
 	inputInboxRemote.signal()
-	localReturn(false)
+	localReturn("session_stop", false)
 	role.Store(0)
 	q.reset()
 	remoteMu.Lock()
@@ -376,6 +372,7 @@ func receiver(ip string) {
 			}
 			if still(gen) {
 				say("수신 시작 재시도 · " + e.Error())
+				diagnostic("receiver listener failed retry_ms=2000 " + connectionFailure("tcp_listen", e))
 			}
 			select {
 			case <-ch:
@@ -404,6 +401,9 @@ func receiver(ip string) {
 		for !canceled(ch) {
 			raw, e := ln.Accept()
 			if e != nil {
+				if still(gen) && !canceled(ch) {
+					diagnostic("receiver listener stopped " + connectionFailure("tcp_accept", e))
+				}
 				return
 			}
 			select {
@@ -444,6 +444,7 @@ func receiver(ip string) {
 					return
 				}
 				if !inputBusy.CompareAndSwap(false, true) {
+					diagnostic("receiver connection rejected stage=input_session kind=busy")
 					return
 				}
 				defer inputBusy.Store(false)
@@ -469,28 +470,59 @@ func controller(s string) {
 	saveConfig()
 	ch, gen := startSession(1)
 	go func() {
+		waitingSince := time.Now()
+		attempt := 0
+		const retryDelay = 2 * time.Second
 		for !canceled(ch) {
+			attempt++
 			say("노트북 연결 시도 중…")
+			started := time.Now()
 			c, r, e := dial(p)
 			if e != nil && !canceled(ch) {
-				if addr := discoverPeer(p.Pin); addr != "" && addr != p.Addr {
+				diagnostic(fmt.Sprintf("connection attempt failed attempt=%d source=current elapsed_ms=%d %s",
+					attempt, time.Since(started).Milliseconds(), connectionFailure("dial", e)))
+				started = time.Now()
+				addr, discoveryErr := discoverPeer(p.Pin)
+				switch {
+				case canceled(ch):
+					return
+				case discoveryErr != nil:
+					diagnostic(fmt.Sprintf("connection discovery failed attempt=%d elapsed_ms=%d %s",
+						attempt, time.Since(started).Milliseconds(), connectionFailure("discovery", discoveryErr)))
+				case addr == p.Addr:
+					diagnostic(fmt.Sprintf("connection discovery found current address attempt=%d elapsed_ms=%d",
+						attempt, time.Since(started).Milliseconds()))
+				default:
+					diagnostic(fmt.Sprintf("connection discovery found changed address attempt=%d elapsed_ms=%d",
+						attempt, time.Since(started).Milliseconds()))
 					p.Addr = addr
+					started = time.Now()
 					c, r, e = dial(p)
+					if e != nil && !canceled(ch) {
+						diagnostic(fmt.Sprintf("connection attempt failed attempt=%d source=discovery elapsed_ms=%d %s",
+							attempt, time.Since(started).Milliseconds(), connectionFailure("dial", e)))
+					}
 				}
 			}
 			if e == nil {
 				if !assignConn(c, gen) {
 					return
 				}
+				diagnostic(fmt.Sprintf("connection established attempt=%d wait_ms=%d",
+					attempt, time.Since(waitingSince).Milliseconds()))
 				runLink(c, r, ch, gen, 1, p)
+				waitingSince = time.Now()
+				attempt = 0
 			} else if still(gen) {
 				say("연결 실패 · 2초 후 재시도")
 				describe(e.Error())
+				diagnostic(fmt.Sprintf("connection retry scheduled attempt=%d wait_ms=%d retry_ms=%d",
+					attempt, time.Since(waitingSince).Milliseconds(), retryDelay.Milliseconds()))
 			}
 			select {
 			case <-ch:
 				return
-			case <-time.After(2 * time.Second):
+			case <-time.After(retryDelay):
 			}
 		}
 	}()
@@ -697,39 +729,32 @@ func queue(p packet) bool {
 	if p.T == "move" || p.T == "mouse" || p.T == "key" { diagQueued.Add(1) }
 	return true
 }
-func localReturn(notify bool) {
+func localReturn(reason string, notify bool) {
+	finishControllerHandoff(reason, notify, nil)
+}
+
+func finishControllerHandoff(reason string, notify bool, peerY *int32) {
 	deferredEdge = edgeIntent{}
-	if active.Swap(false) {
-		diagnostic(fmt.Sprintf("controller local return notify=%t connected=%t",notify,connected.Load()))
-		anchorSet = false
-		if notify {
-			queue(packet{T: "leave"})
-		}
-		if !desktopReady.Load() {return}
-		r := screen()
-		x := r.R - 12
-		if side.Load() == 1 {
-			x = r.L + 12
-		}
-		moveCursor(x, clamp(anchor.Y, r.T, r.B-1))
-		lastMouse = cursor()
-		cooldown = time.Now().Add(450 * time.Millisecond)
+	if !active.Swap(false) {
+		return
+	}
+	wasParked := anchorSet
+	anchorSet = false
+	cooldown = time.Now().Add(450 * time.Millisecond)
+	diagnostic(fmt.Sprintf("controller local return reason=%s notify=%t connected=%t", reason, notify, connected.Load()))
+	if notify {
+		queue(packet{T: "leave"})
+	}
+	if wasParked && desktopReady.Load() {
+		scheduleCursorReturn(peerY)
 	}
 }
+
 func returnAt(y int32, token int64) {
 	if !active.Load() || !matchingReturn(activeToken, token) {
 		return
 	}
-	diagnostic("controller received edge return")
-	localReturn(false)
-	if !desktopReady.Load() {return}
-	r := screen()
-	x := r.R - 12
-	if side.Load() == 1 {
-		x = r.L + 12
-	}
-	moveCursor(x, r.T+clamp(y, 0, 10000)*(r.height()-1)/10000)
-	lastMouse = cursor()
+	finishControllerHandoff("peer_return", false, &y)
 }
 
 type mouseHook struct {
@@ -801,8 +826,9 @@ func installHooks() bool {
 
 var mouseCallback, keyCallback uintptr
 
-func recoverInput() {
-	localReturn(true)
+func recoverInput(reason string) {
+	diagnostic("input hook recovery reason=" + reason)
+	localReturn(reason, true)
 	clear(keys)
 	clear(buttons)
 	// Preserve suppressed releases until observed; do not release local keys
@@ -820,6 +846,10 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 		return pass(mh, n, wparam, lparam)
 	}
 	m := *(*mouseHook)(unsafe.Pointer(lparam))
+	if m.Flags&1 == 0 && !pendingCursorReturn.until.IsZero() &&
+		(uint32(wparam) != wmMouseMove || m.Pt != pendingCursorReturn.parked) {
+		pendingCursorReturn = cursorReturn{}
+	}
 	if m.Flags&1 != 0 || role.Load() != 1 || !desktopReady.Load() {
 		return pass(mh, n, wparam, lparam)
 	}
@@ -842,7 +872,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 		}
 	}
 	if !connected.Load() && active.Load() {
-		localReturn(false)
+		localReturn("disconnected", false)
 	}
 	if active.Load() {
 		if typ == wmMouseMove {
@@ -853,7 +883,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 			dx, dy := m.Pt.X-anchor.X, m.Pt.Y-anchor.Y
 			if dx != 0 || dy != 0 {
 				if !queue(packet{T: "move", X: dx, Y: dy}) {
-					localReturn(false)
+					localReturn("send_failed", false)
 					return pass(mh, n, wparam, lparam)
 				}
 			}
@@ -867,7 +897,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 			delete(suppressedMouse, base)
 		}
 		if !queue(packet{T: "mouse", A: typ, B: m.Data}) {
-			localReturn(false)
+			localReturn("send_failed", false)
 			return pass(mh, n, wparam, lparam)
 		}
 		return 1
@@ -886,14 +916,20 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 			if localHeld() {
 				deferredEdge = edgeIntent{}
 				noteEdge("키 또는 버튼 누름 · 놓고 다시 이동")
-			} else if h, _, _ := foreground.Call(); mode.Load() == 0 && h != cachedForeground && h != 0 {
-				// Remember only real outward movement. Do not query processes in the hook.
-				deferredEdge = edgeIntent{until: time.Now().Add(edgeIntentLifetime), window: h, epoch: linkEpoch.Load(), desktop: desktopGeneration.Load(), side: s}
-				noteEdge("활성 앱 확인 중")
 			} else {
-				deferredEdge = edgeIntent{}
-				if beginEdgeHandoff(m.Pt, r) {
-					return 1
+				h, _, _ := foreground.Call()
+				currentMode := mode.Load()
+				if currentMode != 0 || h != cachedForeground || !blocked.Load() {
+					// Park the cursor after Windows has finished dispatching this hook.
+					deferredEdge = edgeIntent{
+						until: time.Now().Add(edgeIntentLifetime), window: h,
+						epoch: linkEpoch.Load(), desktop: desktopGeneration.Load(),
+						side: s, mode: currentMode,
+					}
+					if currentMode == 0 && h != cachedForeground {
+						noteEdge("활성 앱 확인 중")
+					}
+					requestControllerForegroundRefresh()
 				}
 			}
 		} else {
@@ -919,19 +955,32 @@ func beginEdgeHandoff(pos point, r rect) bool {
 		noteEdge("통신 응답 대기 · 복구 후 전환")
 		return false
 	}
-	controlSerial++
-	if !queue(packet{T: "enter", N: controlSerial, A: uint32(side.Load()), Y: clamp((pos.Y-r.T)*10000/(r.height()-1), 0, 10000)}) { return false }
-	anchor = point{r.L + r.width()/2, r.T + r.height()/2}
-	activeToken = controlSerial
-	active.Store(true)
-	anchorSet = false
-	if !moveCursor(anchor.X, anchor.Y) {
-		diagnostic("controller anchor placement failed")
-		localReturn(true)
+	pendingCursorReturn = cursorReturn{}
+	target := point{r.L + r.width()/2, r.T + r.height()/2}
+	if !inputDesktopReady() || !cursorTargetAllowed(target) || !setControllerCursor(target, "park") {
+		cooldown = time.Now().Add(150 * time.Millisecond)
+		noteEdge("커서 고정 실패 · 경계에서 다시 시도")
 		return false
 	}
-	anchor = cursor()
+	parked, ok := readCursorPosition()
+	if !ok || !cursorPositionMatches(parked.X, parked.Y, target.X, target.Y, cursorConfirmTolerance) {
+		diagnostic("controller cursor park position unconfirmed")
+		cooldown = time.Now().Add(150 * time.Millisecond)
+		noteEdge("커서 고정 실패 · 경계에서 다시 시도")
+		return false
+	}
+	anchor = parked
+	lastPollCursor = parked
+	missedHookSamples = 0
+	handoffEntryY = pos.Y
 	anchorSet = true
+	controlSerial++
+	activeToken = controlSerial
+	active.Store(true)
+	if !queue(packet{T: "enter", N: activeToken, A: uint32(side.Load()), Y: clamp((pos.Y-r.T)*10000/(r.height()-1), 0, 10000)}) {
+		localReturn("enter_send_failed", false)
+		return false
+	}
 	noteEdge("노트북 전환 완료")
 	return true
 }
@@ -942,18 +991,19 @@ func retryDeferredEdge() {
 	h, _, _ := foreground.Call()
 	r := screen()
 	pos, ok := readCursorPosition()
-	if !controllerEdgeReady() || mode.Load() != 0 || !ok || localHeld() ||
-		!intent.matches(time.Now(), h, linkEpoch.Load(), desktopGeneration.Load(), side.Load()) ||
-		!edgePoint(side.Load(), pos.X, pos.Y, r.L, r.T, r.R, r.B) {
+	if !controllerEdgeReady() || mode.Load() != intent.mode || localHeld() ||
+		!intent.matches(time.Now(), h, linkEpoch.Load(), desktopGeneration.Load(), side.Load()) {
 		deferredEdge = edgeIntent{}
 		return
 	}
-	if h != cachedForeground { return }
-	deferredEdge = edgeIntent{} // one attempt, never replay a click or drag
-	if blocked.Load() { return }
-	if beginEdgeHandoff(pos, r) {
-		diagnostic("controller deferred edge handoff completed")
+	if !ok || !edgePoint(intent.side, pos.X, pos.Y, r.L, r.T, r.R, r.B) {
+		// The posted message can be handled before Windows updates the
+		// cursor. Wait for a fresh sample while the edge intent remains valid.
+		return
 	}
+	if intent.mode == 0 && h != cachedForeground { return }
+	deferredEdge = edgeIntent{} // one attempt, never replay a click or drag
+	beginEdgeHandoff(pos, r)
 }
 
 func mouseButton(t, d uint32) (uint32, bool, bool) {
@@ -1006,12 +1056,12 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 	}
 	if active.Load() {
 		if !connected.Load() {
-			localReturn(false)
+			localReturn("disconnected", false)
 			return pass(kh, n, wparam, lparam)
 		}
 		if m.VK == 0x7b && !up && (keys[0xa2] || keys[0xa3] || keys[0x11]) && (keys[0xa4] || keys[0xa5] || keys[0x12]) {
 			suppressed[m.VK] = true
-			localReturn(true)
+			localReturn("emergency_hotkey", true)
 			return 1
 		}
 		if up {
@@ -1027,7 +1077,7 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 			f |= 2
 		}
 		if !queue(packet{T: "key", A: m.VK, B: m.Scan, X: f}) {
-			localReturn(false)
+			localReturn("send_failed", false)
 			return pass(kh, n, wparam, lparam)
 		}
 		return 1
@@ -1391,52 +1441,67 @@ var lastCode string
 var tickCount int
 var appName string
 var clipPending *string
+var foregroundRefreshPosted bool
+
+func requestControllerForegroundRefresh() {
+	if !foregroundRefreshPosted {
+		ok, _, _ := post.Call(hwnd, wmForegroundRefresh, 0, 0)
+		foregroundRefreshPosted = ok != 0
+	}
+}
+
+func refreshSmartProtection(force bool) {
+	h, _, _ := foreground.Call()
+	if h == cachedForeground && !force {
+		return
+	}
+	name, protect := activeApp()
+	after, _, _ := foreground.Call()
+	if after != h {
+		cachedForeground = 0
+		return
+	}
+	appName = name
+	if blocked.Swap(protect) != protect {
+		diagnostic(fmt.Sprintf("smart protection active=%t app=%q", protect, appName))
+	}
+	cachedForeground = h
+}
 
 func uiTick() {
 	defer func(){diagLastUI.Store(time.Now().UnixNano());diagUI.Store(0);signalUpdateHealth()}()
 	diagUI.Store(time.Now().UnixNano())
 	tickCount++
 	syncDesktopUI()
+	processCursorReturn()
 	updateButtonState()
 	if desktopReady.Load() && role.Load() == 1 && connected.Load() {
-		pos := cursor()
-		// A physical cursor that moves without our hook seeing events is evidence
-		// that Windows removed the low-level hook. Reinstall and fail local.
-		if pos != lastPollCursor && time.Since(lastHookMove) > 800*time.Millisecond && (!active.Load() || pos != anchor) {
+		pos, ok := readCursorPosition()
+		// Consecutive movement without hook events can indicate hook loss.
+		if ok && pos != lastPollCursor && time.Since(lastHookMove) > 800*time.Millisecond && (!active.Load() || pos != anchor) {
 			missedHookSamples++
 			if missedHookSamples >= 3 {
-				recoverInput()
+				recoverInput("hook_watchdog")
 				missedHookSamples = 0
 			}
-		} else if time.Since(lastHookMove) < 800*time.Millisecond {
+		} else {
 			missedHookSamples = 0
 		}
-		lastPollCursor = cursor()
+		if ok {
+			lastPollCursor = pos
+		}
 	}
 	if tickCount%3 == 0 || !deferredEdge.until.IsZero() {
 		side.Store(cbGet(sideBox))
 		newMode := cbGet(modeBox)
 		if newMode == 2 && active.Load() {
-			localReturn(true)
+			localReturn("local_only_mode", true)
 		}
 		mode.Store(newMode)
 		v, _, _ := send.Call(clipBox, 0xf0, 0, 0)
 		enabledClip.Store(v == 1)
 		customGames.Store(readText(gameBox))
-		h, _, _ := foreground.Call()
-		if h != cachedForeground || tickCount%15 == 0 {
-			name, b := activeApp()
-			after, _, _ := foreground.Call()
-			if after == h {
-				appName = name
-				if blocked.Swap(b) != b {
-					diagnostic(fmt.Sprintf("smart protection active=%t app=%q", b, appName))
-				}
-				cachedForeground = h
-			} else {
-				cachedForeground = 0 // classification changed while being read
-			}
-		}
+		refreshSmartProtection(tickCount%15 == 0)
 		retryDeferredEdge()
 		if tickCount%15 == 0 {
 			rememberUI()
@@ -1444,7 +1509,7 @@ func uiTick() {
 	}
 	if role.Load() == 1 && active.Load() && (!connected.Load() || time.Now().UnixNano()-lastPeer.Load() > int64(inputSilenceLimit)) {
 		diagnostic("controller safety return: transport silence or disconnected")
-		localReturn(connected.Load())
+		localReturn("transport_silence_or_disconnect", connected.Load())
 		edgeNote = "연결 지연 · 로컬 제어로 안전 복귀"
 	}
 	clipboardPoll()
@@ -1592,7 +1657,7 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 		case idUpdate:
 			startUpdateCheck()
 		case idRecover:
-			recoverInput()
+			recoverInput("manual_recovery")
 		case idReset:
 			if v, _, _ := proc(u, "MessageBoxW").Call(hwnd, w("저장된 인증 정보를 삭제하면 다른 PC에서 새 연결 코드를 입력해야 합니다. 계속할까요?"), w("FlowLink · 기기 연결 초기화"), 0x24); v == 6 {
 				stopSession()
@@ -1629,7 +1694,7 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 	case wmApp + 1:
 		if !connected.Load() {
 			clipboardReset()
-			localReturn(false)
+			localReturn("disconnected", false)
 			inputInboxRemote.signal()
 			remoteMu.Lock()
 			remoteQueue = nil
@@ -1653,6 +1718,16 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 		diagnostic("window hide requested")
 		hideMain()
 		diagnostic("window hide completed")
+		return 0
+	case wmForegroundRefresh:
+		foregroundRefreshPosted = false
+		if role.Load() == 1 && desktopReady.Load() {
+			refreshSmartProtection(false)
+			retryDeferredEdge()
+		}
+		return 0
+	case wmCursorReturn:
+		processCursorReturn()
 		return 0
 	case wmClose:
 		post.Call(hwnd, wmApp+5, 0, 0)

@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 )
 
-const appVersion = "0.3.8"
+const appVersion = "0.3.9"
 
 var activeFileTransfers atomic.Int32
 
