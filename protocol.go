@@ -18,12 +18,41 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 const port = "47642"
 const maxLine = 2 << 20
 const maxClipboard = 64 << 10
+
+var errReceiverFingerprint = errors.New("Receiver fingerprint mismatch")
+var errUnexpectedAuthReply = errors.New("Receiver rejected connection")
+
+type connectionError struct {
+	stage string
+	err   error
+}
+
+func (e *connectionError) Error() string { return e.stage + ": " + e.err.Error() }
+func (e *connectionError) Unwrap() error { return e.err }
+
+func connectionFailure(stage string, err error) string {
+	var failure *connectionError
+	if errors.As(err, &failure) {
+		stage = failure.stage
+	}
+	kind := transportErrorKind(err)
+	switch {
+	case errors.Is(err, errReceiverFingerprint):
+		kind = "fingerprint_mismatch"
+	case errors.Is(err, errUnexpectedAuthReply):
+		kind = "unexpected_auth_reply"
+	}
+	var errno syscall.Errno
+	errors.As(err, &errno)
+	return fmt.Sprintf("stage=%s kind=%s os_code=%d", stage, kind, errno)
+}
 
 type packet struct {
 	ticket uint64 // local-only clipboard announcement identity
@@ -83,7 +112,7 @@ func clientConfig(p pairing) *tls.Config {
 		}
 		h := sha256.Sum256(c.PeerCertificates[0].Raw)
 		if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(h[:])), []byte(p.Pin)) != 1 {
-			return errors.New("Receiver fingerprint mismatch")
+			return errReceiverFingerprint
 		}
 		return nil
 	}}
@@ -156,14 +185,21 @@ func authServerKind(c net.Conn, secret string) (*bufio.Reader, uint32, error) {
 }
 func authClient(c net.Conn, p pairing) (*bufio.Reader, error) { return authClientKind(c, p, 0) }
 func authClientKind(c net.Conn, p pairing, kind uint32) (*bufio.Reader, error) {
-	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	return authClientBefore(c, p, kind, time.Now().Add(5*time.Second))
+}
+
+func authClientBefore(c net.Conn, p pairing, kind uint32, deadline time.Time) (*bufio.Reader, error) {
+	_ = c.SetDeadline(deadline)
 	if e := writePacket(c, packet{T: "auth", S: p.Secret, A: kind}); e != nil {
-		return nil, e
+		return nil, &connectionError{"auth_write", e}
 	}
 	r := bufio.NewReaderSize(c, maxLine+1)
 	q, e := readPacket(r)
-	if e != nil || q.T != "ok" {
-		return nil, errors.New("Receiver rejected connection")
+	if e != nil {
+		return nil, &connectionError{"auth_reply", e}
+	}
+	if q.T != "ok" {
+		return nil, &connectionError{"auth_reply", errUnexpectedAuthReply}
 	}
 	_ = c.SetDeadline(time.Time{})
 	return r, nil
@@ -262,16 +298,22 @@ func dial(p pairing) (net.Conn, *bufio.Reader, error) { return dialKind(p, 0) }
 func dialKind(p pairing, kind uint32) (net.Conn, *bufio.Reader, error) {
 	raw, e := net.DialTimeout("tcp", p.Addr, 3*time.Second)
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, &connectionError{"tcp_connect", e}
 	}
 	if tc, ok := raw.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
 	}
 	c := tls.Client(raw, clientConfig(p))
-	r, e := authClientKind(c, p, kind)
+	deadline := time.Now().Add(5 * time.Second)
+	_ = c.SetDeadline(deadline)
+	if e := c.Handshake(); e != nil {
+		c.Close()
+		return nil, nil, &connectionError{"tls_handshake", e}
+	}
+	r, e := authClientBefore(c, p, kind, deadline)
 	if e != nil {
 		c.Close()
-		return nil, nil, fmt.Errorf("Pairing: %w", e)
+		return nil, nil, e
 	}
 	return c, r, nil
 }

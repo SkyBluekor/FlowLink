@@ -9,6 +9,7 @@ type edgeIntent struct {
 	window uintptr
 	epoch, desktop uint64
 	side int32
+	mode int32
 }
 
 func (i edgeIntent) matches(now time.Time, window uintptr, epoch, desktop uint64, side int32) bool {

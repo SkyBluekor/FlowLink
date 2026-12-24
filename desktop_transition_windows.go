@@ -75,7 +75,7 @@ func syncDesktopUI() {
 		// Even if a complete desktop transition happened between UI ticks,
 		// terminate the old sender handoff and invalidate deferred paste.
 		privileged:=privilegedDesktopReady.Load()
-		if !ready&&!privileged {localReturn(true)}
+		if !ready&&!privileged {localReturn("local_desktop_unavailable", true)}
 		resolveRemotePaste(expectedTicket)
 		expectedTicket,readyTicket=0,0
 		pasteWindow=0
@@ -98,7 +98,7 @@ func syncDesktopUI() {
 		}
 	}
 	if active.Load() && !desktopHandoffAllowed(localInputAvailable(),peerDesktopPaused.Load()) {
-		localReturn(true)
+		localReturn("peer_desktop_unavailable", true)
 		edgeNote="보안 화면 · 로컬 입력 사용"
 	}
 }
