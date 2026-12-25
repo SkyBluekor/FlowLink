@@ -48,6 +48,7 @@ Both PCs continuously record bounded, rotating diagnostic logs in `%LOCALAPPDATA
 ## 0.3.11 changes
 
 - Keep control when local cursor movement occurs without a physical mouse-hook event. Use Input Recovery for a manual hook reinstall. Returning to the ordinary input desktop still reinstalls the hooks.
+- Arm edge return after the cursor moves into the receiving display. Keep control over the Windows taskbar and notification overflow.
 - Recheck pending cursor placement when an incoming click arrives. Record whether an unconfirmed cursor blocked the click and why the receiver returned control.
 
 ## 0.3.10 changes

@@ -15,6 +15,8 @@ var remoteMoveFailureSince time.Time // receiver worker only
 var diagCursorLastError atomic.Int64
 var diagCursorLastLog atomic.Int64
 var diagCursorRecoveries atomic.Uint64
+var cursorWindowRoot = proc(u, "GetAncestor")
+var cursorWindowClass = proc(u, "GetClassNameW")
 
 type cursorReturn struct {
 	parked, target point
@@ -90,6 +92,28 @@ func cursorTargetAllowed(target point) bool {
 	var clip rect
 	ok, _, _ := clipRect.Call(ptr(&clip))
 	return ok == 0 || (target.X >= clip.L && target.X < clip.R && target.Y >= clip.T && target.Y < clip.B)
+}
+
+func cursorOverTaskbar() bool {
+	if !desktopReady.Load() {
+		return false
+	}
+	h := secureinput.CurrentMouseTarget().Window
+	if h == 0 {
+		return false
+	}
+	const rootAncestor = 2
+	if root, _, _ := cursorWindowRoot.Call(h, rootAncestor); root != 0 {
+		h = root
+	}
+	var class [64]uint16
+	count, _, _ := cursorWindowClass.Call(h, ptr(&class[0]), uintptr(len(class)))
+	switch syscall.UTF16ToString(class[:count]) {
+	case "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland":
+		return true
+	default:
+		return false
+	}
 }
 
 func setControllerCursor(target point, action string) bool {
@@ -228,7 +252,7 @@ func checkPendingCursor() {
 }
 
 func remoteMoveFailed(reason string) {
-	remoteReturnGuard=returnGuard{}
+	remoteReturnGuard.outward = 0
 	if remoteMoveFailureSince.IsZero() {
 		remoteMoveFailureSince=time.Now()
 		diagnostic("receiver cursor not confirmed: "+reason)

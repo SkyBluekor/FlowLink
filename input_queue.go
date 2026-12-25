@@ -53,12 +53,28 @@ func (q *inputInbox) drain() []incomingInput {
 	return items
 }
 
-// An edge return must be deliberate, not a cursor warp caused by foreground
-// change, a minimize animation or a single small motion at the entry edge.
-type returnGuard struct{ outward int32 }
+const returnEntryDelay = 150 * time.Millisecond
+const returnEntryInset int32 = 24
 
-func (g *returnGuard) update(side uint32, x, dx, left, right int32, eligible bool) bool {
-	if !eligible {
+// Arm return only after confirmed movement into the receiving display.
+type returnGuard struct {
+	outward int32
+	armed   bool
+	readyAt time.Time
+}
+
+func (g *returnGuard) observe(side uint32, x, left, right int32) {
+	if g.armed || right <= left {
+		return
+	}
+	inset := min(returnEntryInset, right-left-1)
+	if (side == 0 && x-left >= inset) || (side == 1 && right-1-x >= inset) {
+		g.armed = true
+	}
+}
+
+func (g *returnGuard) update(side uint32, x, dx, dy, left, right int32, eligible bool, now time.Time) bool {
+	if !g.armed || !eligible || now.Before(g.readyAt) {
 		g.outward = 0
 		return false
 	}
@@ -69,7 +85,7 @@ func (g *returnGuard) update(side uint32, x, dx, left, right int32, eligible boo
 	if side == 1 && dx > 0 && x+dx >= right {
 		overshoot = x + dx - (right - 1)
 	}
-	if overshoot == 0 {
+	if overshoot == 0 || max(dy, -dy) >= max(dx, -dx) {
 		g.outward = 0
 		return false
 	}

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestIncomingInputOrderAndEpoch(t *testing.T) {
 	q := newInputInbox()
@@ -29,23 +32,40 @@ func TestIncomingQueueDoesNotDropClicks(t *testing.T) {
 	}
 }
 func TestReturnGuard(t *testing.T) {
-	var g returnGuard
-	if g.update(0, 2, -3, 0, 1920, true) {
-		t.Fatal("entry bounce")
+	entered := time.Now()
+	g := returnGuard{readyAt: entered.Add(returnEntryDelay)}
+	now := g.readyAt
+	g.observe(0, 2, 0, 1920)
+	if g.update(0, 0, -100, 0, 0, 1920, true, now) {
+		t.Fatal("entry edge armed before moving into the receiving display")
 	}
-	if g.update(0, 0, -6, 0, 1920, true) {
+	g.observe(0, returnEntryInset, 0, 1920)
+	if g.update(0, 0, -100, 0, 0, 1920, true, entered.Add(15*time.Millisecond)) {
+		t.Fatal("immediate return after entering")
+	}
+	if g.update(0, 0, -100, 120, 0, 1920, true, now) {
+		t.Fatal("mainly vertical movement returned control")
+	}
+	if g.update(0, 2, -3, 0, 0, 1920, true, now) {
+		t.Fatal("edge bounce")
+	}
+	if g.update(0, 0, -6, 0, 0, 1920, true, now) {
 		t.Fatal("small motion")
 	}
-	if !g.update(0, 0, -9, 0, 1920, true) {
+	if !g.update(0, 0, -9, 0, 0, 1920, true, now) {
 		t.Fatal("intentional return")
 	}
-	if g.update(1, 1919, 100, 0, 1920, false) {
+	g = returnGuard{readyAt: now}
+	g.observe(1, 1919-returnEntryInset, 0, 1920)
+	if g.update(1, 1919, 100, 0, 0, 1920, false, now) {
 		t.Fatal("protected")
 	}
-	if !g.update(1, 1919, 16, 0, 1920, true) {
+	if !g.update(1, 1919, 16, 0, 0, 1920, true, now) {
 		t.Fatal("right edge return")
 	}
-	if g.update(0, 0, -10, 0, 1920, true) || g.update(0, 0, 3, 0, 1920, true) || g.update(0, 0, -10, 0, 1920, true) {
+	if g.update(1, 1919, 10, 0, 0, 1920, true, now) ||
+		g.update(1, 1919, -3, 0, 0, 1920, true, now) ||
+		g.update(1, 1919, 10, 0, 0, 1920, true, now) {
 		t.Fatal("inward resets")
 	}
 }
