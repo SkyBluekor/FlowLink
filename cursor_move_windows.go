@@ -76,8 +76,6 @@ func processCursorReturn() {
 	}
 	if setControllerCursor(p.target, "return") {
 		lastMouse = cursor()
-		lastPollCursor = lastMouse
-		missedHookSamples = 0
 		if !p.retryAt.IsZero() {
 			diagCursorRecoveries.Add(1)
 			diagnostic("controller cursor return recovered")
@@ -209,14 +207,22 @@ func clearRemoteMoveFailure() {
 var remotePendingConfirmation bool
 var remotePendingTarget point
 
+func confirmPendingCursor() bool {
+	if !remotePendingConfirmation {
+		return false
+	}
+	pos, ok := readCursorPosition()
+	if !ok || !cursorPositionMatches(pos.X, pos.Y, remotePendingTarget.X, remotePendingTarget.Y, cursorConfirmTolerance) {
+		return false
+	}
+	remoteLast = pos
+	clearRemoteMoveFailure()
+	return true
+}
+
 func checkPendingCursor() {
-	if remoteMoveFailureSince.IsZero() || !remoteOn.Load() {return}
-	if remotePendingConfirmation {
-		if pos,ok:=readCursorPosition(); ok && cursorPositionMatches(pos.X,pos.Y,remotePendingTarget.X,remotePendingTarget.Y,cursorConfirmTolerance) {
-			remoteLast=pos
-			clearRemoteMoveFailure()
-			return
-		}
+	if remoteMoveFailureSince.IsZero() || !remoteOn.Load() || confirmPendingCursor() {
+		return
 	}
 	remoteMoveFailed("confirmation timeout")
 }
@@ -239,5 +245,5 @@ func remoteMoveFailed(reason string) {
 	token:=remoteToken
 	diagnostic(fmt.Sprintf("receiver safety return: cursor unavailable reason=%s token=%d link_connected=%t",reason,token,connected.Load()))
 	releaseRemote()
-	queue(packet{T:"return",N:token,Y:y})
+	queue(packet{T: "return", N: token, Y: y, S: "cursor_unconfirmed"})
 }

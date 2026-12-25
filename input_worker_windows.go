@@ -71,7 +71,9 @@ func inputWorker() {
 				}
 				refreshInputDesktop(false)
 				if !desktopHandoffAllowed(localInputAvailable(),peerDesktopPaused.Load()) || batchDesktop!=desktopGeneration.Load() {
-					if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
+					if item.p.T == "enter" {
+						queue(packet{T: "return", N: item.p.N, Y: 5000, S: "desktop_unavailable"})
+					}
 					continue
 				}
 				refreshForegroundRoute()
