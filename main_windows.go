@@ -219,10 +219,6 @@ var currentCode string
 var pendingClip = make(chan string, 1)
 var anchor point
 var lastMouse point
-var lastHookMove time.Time
-var lastPollCursor point
-var hookRecoveries int
-var missedHookSamples int
 var edgeNote string
 var lastEdgeDiagnostic string
 
@@ -620,6 +616,12 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 				}
 			case "return":
 				if rl == 1 {
+					reason := "unspecified"
+					switch p.S {
+					case "edge", "cursor_unconfirmed", "desktop_unavailable":
+						reason = p.S
+					}
+					diagnostic("peer requested control return reason=" + reason)
 					post.Call(hwnd, wmApp+2, uintptr(p.Y), uintptr(p.N))
 				}
 			default:
@@ -817,25 +819,22 @@ func installHooks() bool {
 		}
 		return false
 	}
-	lastHookMove = time.Now()
-		diagLastMove.Store(lastHookMove.UnixNano())
-	lastPollCursor = cursor()
-	lastMouse = lastPollCursor
+	diagLastMove.Store(time.Now().UnixNano())
+	lastMouse = cursor()
 	return true
 }
 
 var mouseCallback, keyCallback uintptr
 
-func recoverInput(reason string) {
-	diagnostic("input hook recovery reason=" + reason)
-	localReturn(reason, true)
+func recoverInput() {
+	diagnostic("input hook recovery reason=manual_recovery")
+	localReturn("manual_recovery", true)
 	clear(keys)
 	clear(buttons)
 	// Preserve suppressed releases until observed; do not release local keys
 	// synthetically or steal focus from the foreground app.
 	cooldown = time.Now().Add(200 * time.Millisecond)
 	if installHooks() {
-		hookRecoveries++
 		edgeNote = "입력 복구 완료 · 경계로 이동하세요"
 	} else {
 		edgeNote = "입력 후크 복구 실패 · 다시 실행하세요"
@@ -855,8 +854,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 	}
 	typ := uint32(wparam)
 	if typ == wmMouseMove {
-		lastHookMove = time.Now()
-		diagLastMove.Store(lastHookMove.UnixNano())
+		diagLastMove.Store(time.Now().UnixNano())
 		diagHook.Add(1)
 	}
 	if typ != wmMouseMove { deferredEdge = edgeIntent{} }
@@ -970,8 +968,6 @@ func beginEdgeHandoff(pos point, r rect) bool {
 		return false
 	}
 	anchor = parked
-	lastPollCursor = parked
-	missedHookSamples = 0
 	handoffEntryY = pos.Y
 	anchorSet = true
 	controlSerial++
@@ -1219,6 +1215,7 @@ func handleRemote(p packet) {
 		}
 		y := r.T + p.Y*(r.height()-1)/10000
 		remoteOn.Store(true)
+		remoteReturnGuard.readyAt = time.Now().Add(returnEntryDelay)
 		if remoteMoveTo(point{x,y},r,cursorEnterConfirmTimeout) {
 			diagnostic("receiver entered")
 		} else {
@@ -1241,6 +1238,7 @@ func handleRemote(p packet) {
 		nx, ny := pos.X+p.X, pos.Y+p.Y
 		target:=point{clamp(nx,r.L,r.R-1),clamp(ny,r.T,r.B-1)}
 		if !remoteMoveTo(target,r,cursorMoveConfirmTimeout) {return}
+		remoteReturnGuard.observe(remoteSide, remoteLast.X, r.L, r.R)
 		eligible := len(remoteHeldButtons) == 0 && len(remoteHeldKeys) == 0 && mode.Load() != 2 && !(mode.Load() == 0 && blocked.Load())
 		// A confirmed move may land up to two pixels short of the requested edge.
 		// Only accept that tolerance after explicitly targeting the joining edge.
@@ -1252,11 +1250,12 @@ func handleRemote(p packet) {
 			if remoteSide==0 && p.X<0 {startX=r.L}
 			if remoteSide==1 && p.X>0 {startX=r.R-1}
 		}
-		if remoteReturnGuard.update(remoteSide, startX, p.X, r.L, r.R, eligible&&atEdge) {
+		if remoteReturnGuard.update(remoteSide, startX, p.X, p.Y, r.L, r.R, eligible && atEdge, time.Now()) &&
+			!cursorOverTaskbar() {
 			diagnostic("receiver deliberate edge return (physical edge)")
 			y := remoteLast.Y
 			releaseRemote()
-			queue(packet{T: "return", N: remoteToken, Y: clamp((y-r.T)*10000/(r.height()-1), 0, 10000)})
+			queue(packet{T: "return", N: remoteToken, Y: clamp((y-r.T)*10000/(r.height()-1), 0, 10000), S: "edge"})
 			return
 		}
 	case "key":
@@ -1289,9 +1288,15 @@ func handleRemote(p packet) {
 		if !remoteOn.Load() {
 			return
 		}
+		if remotePendingConfirmation {
+			confirmPendingCursor()
+		}
 		if !remoteMoveFailureSince.IsZero() {
-			b,_,up:=mouseButton(p.A,p.B)
-			if _,held:=remoteHeldButtons[b];!up||!held{return}
+			b, _, up := mouseButton(p.A, p.B)
+			if _, held := remoteHeldButtons[b]; !up || !held {
+				noteInjectionFailure("mouse_cursor_unconfirmed")
+				return
+			}
 		}
 		b, down, up := mouseButton(p.A, p.B)
 		if down {
@@ -1501,22 +1506,6 @@ func uiTick() {
 	syncDesktopUI()
 	processCursorReturn()
 	updateButtonState()
-	if desktopReady.Load() && role.Load() == 1 && connected.Load() {
-		pos, ok := readCursorPosition()
-		// Consecutive movement without hook events can indicate hook loss.
-		if ok && pos != lastPollCursor && time.Since(lastHookMove) > 800*time.Millisecond && (!active.Load() || pos != anchor) {
-			missedHookSamples++
-			if missedHookSamples >= 3 {
-				recoverInput("hook_watchdog")
-				missedHookSamples = 0
-			}
-		} else {
-			missedHookSamples = 0
-		}
-		if ok {
-			lastPollCursor = pos
-		}
-	}
 	if tickCount%3 == 0 || !deferredEdge.until.IsZero() {
 		side.Store(cbGet(sideBox))
 		newMode := cbGet(modeBox)
@@ -1567,7 +1556,7 @@ func uiTick() {
 			d = fmt.Sprintf("왕복 %.1f ms | TLS 1.3", float64(rtt.Load())/1e6)
 			if v,_:=peerVersion.Load().(string);v!="" {d+=" | 상대 v"+v;if v!=appVersion{d+=" (버전 불일치)"}}
 			if role.Load() == 2 && remoteInjectionWarning.Load() {
-				d += "\r\n입력 거부 · 대상 앱 권한 확인 (연결 유지)"
+				d += "\r\n입력 보류 · 진단 로그 확인 (연결 유지)"
 			}
 			if role.Load() == 1 {
 				if mode.Load() == 0 && blocked.Load() {
@@ -1683,7 +1672,7 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 		case idUpdate:
 			startUpdateCheck()
 		case idRecover:
-			recoverInput("manual_recovery")
+			recoverInput()
 		case idReset:
 			if v, _, _ := proc(u, "MessageBoxW").Call(hwnd, w("저장된 인증 정보를 삭제하면 다른 PC에서 새 연결 코드를 입력해야 합니다. 계속할까요?"), w("FlowLink · 기기 연결 초기화"), 0x24); v == 6 {
 				stopSession()

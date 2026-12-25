@@ -68,15 +68,17 @@ func TestConfirmedReturnEdge(t *testing.T) {
 }
 
 func TestNearEdgeDeliberateReturn(t *testing.T) {
+	now := time.Now()
 	for _,side:=range []uint32{0,1} {
 		var g returnGuard
+		g.observe(side, 960, 0, 1920)
 		edge,dx:=int32(0),int32(-1)
 		if side==1 {edge,dx=1919,1}
 		observed:=edge-dx
 		if !confirmedReturnEdge(side,edge,observed,0,1920){t.Fatal("confirmed edge not recognized")}
 		for i:=0;i<16;i++ {
-			if got:=g.update(side,edge,dx,0,1920,true);got!=(i==15){t.Fatalf("side %d move %d returned=%t",side,i,got)}
+			if got:=g.update(side,edge,dx,0,0,1920,true,now);got!=(i==15){t.Fatalf("side %d move %d returned=%t",side,i,got)}
 		}
-		for i:=0;i<20;i++ {if g.update(side,edge,dx,0,1920,false){t.Fatal("protected return")}}
+		for i:=0;i<20;i++ {if g.update(side,edge,dx,0,0,1920,false,now){t.Fatal("protected return")}}
 	}
 }

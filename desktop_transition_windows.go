@@ -52,7 +52,11 @@ func refreshInputDesktop(force bool) {
 	desktopGeneration.Add(1)
 	if !ready&&!privileged {
 		diagnostic("input desktop unavailable: remote input paused")
-		if remoteOn.Load(){token:=remoteToken;releaseRemote();queue(packet{T:"return",N:token,Y:5000})}
+		if remoteOn.Load() {
+			token := remoteToken
+			releaseRemote()
+			queue(packet{T: "return", N: token, Y: 5000, S: "desktop_unavailable"})
+		}
 	} else {
 		if ready{secureCursorValid.Store(false);diagnostic("ordinary input desktop active")}
 		if privileged{diagnostic("authorized secure desktop input active")}
@@ -62,7 +66,11 @@ func refreshInputDesktop(force bool) {
 	items:=inputInboxRemote.drain()
 	for _,item:=range items {
 		if item.epoch!=linkEpoch.Load()||!connected.Load(){continue}
-		if ready||privileged {inputInboxRemote.pushItem(item)} else if item.p.T=="enter" {queue(packet{T:"return",N:item.p.N,Y:5000})}
+		if ready || privileged {
+			inputInboxRemote.pushItem(item)
+		} else if item.p.T == "enter" {
+			queue(packet{T: "return", N: item.p.N, Y: 5000, S: "desktop_unavailable"})
+		}
 	}
 }
 
