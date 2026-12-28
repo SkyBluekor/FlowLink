@@ -17,6 +17,59 @@ var remoteInjectionWarning atomic.Bool
 var remotePastePending atomic.Uint64
 var remotePasteSerial atomic.Uint64
 var peerClipboardFeatures atomic.Uint32
+var remoteWorkerLease atomic.Pointer[controlLease]
+var receiverRecoveryRequested atomic.Bool
+var receiverUnhealthySince time.Time // worker only
+
+func receiverLeaseToken(epoch uint64) int64 {
+	l:=remoteWorkerLease.Load()
+	if l==nil || receiverRecoveryRequested.Load() || !remoteOn.Load() || !connected.Load() || role.Load()!=2 || !l.matches(epoch,l.token,time.Now(),receiverLeaseFreshness) {return 0}
+	return l.token
+}
+
+func requestReceiverRecovery() {
+	receiverRecoveryRequested.Store(true)
+	remoteWorkerLease.Store(nil)
+	inputInboxRemote.signal()
+}
+
+func receiverSafetyReturn(reason string) {
+	if !remoteOn.Load(){return}
+	token:=remoteToken
+	diagnostic("receiver safety return: "+reason)
+	releaseRemote()
+	queue(packet{T:"return",N:token,Y:5000,S:reason})
+}
+
+// Only the actual receiver input worker may renew the lease. Withheld on
+// unconfirmed movement or input/permission failures, not by the socket loop.
+func refreshReceiverLease(epoch uint64) {
+	now:=time.Now()
+	if !remoteOn.Load() || !connected.Load() || role.Load()!=2 || epoch!=linkEpoch.Load() {
+		remoteWorkerLease.Store(nil);receiverUnhealthySince=time.Time{};return
+	}
+	if mode.Load()==2 {receiverSafetyReturn("receiver_fixed");return}
+	if now.UnixNano()-lastPeer.Load()>int64(inputSilenceLimit) {receiverSafetyReturn("input_unavailable");return}
+	if !localInputAvailable() || peerDesktopPaused.Load() || !remoteMoveFailureSince.IsZero() || remoteInjectionWarning.Load() || foregroundRouteBlocked() {
+		remoteWorkerLease.Store(nil)
+		if receiverUnhealthySince.IsZero(){receiverUnhealthySince=now}
+		if controlLeaseExpired(receiverUnhealthySince,now){receiverSafetyReturn("input_unavailable")}
+		return
+	}
+	receiverUnhealthySince=time.Time{}
+	if l:=remoteWorkerLease.Load();l==nil || !l.matches(epoch,remoteToken,now,50*time.Millisecond) {
+		remoteWorkerLease.Store(&controlLease{epoch:epoch,token:remoteToken,at:now})
+	}
+}
+
+func handleReceiverRecovery() {
+	if !receiverRecoveryRequested.Swap(false){return}
+	receiverSafetyReturn("receiver_recovery")
+	for _,item:=range inputInboxRemote.drain(){
+		if item.p.T=="enter"&&item.epoch==linkEpoch.Load(){queue(packet{T:"return",N:item.p.N,Y:5000,S:"receiver_recovery"})}
+	}
+}
+
 
 // Only the receiver worker owns remote held keys/buttons and logical cursor.
 func inputWorker() {
@@ -36,20 +89,25 @@ func inputWorker() {
 		case <-foregroundRouteWake:
 			refreshInputDesktop(false)
 			refreshForegroundRoute()
+			handleReceiverRecovery()
+			refreshReceiverLease(epoch)
 			continue
 		case <-cursorWatchdog.C:
 			refreshInputDesktop(true)
 			refreshForegroundRoute()
-			if peerDesktopPaused.Load() && remoteOn.Load() {releaseRemote()}
+			handleReceiverRecovery()
+			if peerDesktopPaused.Load() && remoteOn.Load() {receiverSafetyReturn("input_unavailable")}
 			// A cursor move can fail while the sender has stopped emitting
 			// movement packets. Recover on time, not only on the next packet.
 			if remoteOn.Load() {
 				retryFailedReleases()
 				checkPendingCursor()
 			}
+			refreshReceiverLease(epoch)
 			continue
 		}
 		for {
+			handleReceiverRecovery()
 			refreshInputDesktop(false)
 			current := linkEpoch.Load()
 			if epoch != current || !connected.Load() || role.Load() != 2 {
@@ -62,6 +120,7 @@ func inputWorker() {
 				break
 			}
 			for _, item := range items {
+				if receiverRecoveryRequested.Load(){handleReceiverRecovery();break}
 				if item.epoch != linkEpoch.Load() || !connected.Load() || role.Load() != 2 {
 					continue
 				}
@@ -76,13 +135,22 @@ func inputWorker() {
 					}
 					continue
 				}
+				if staleRemoteInput(item.p,item.received,time.Now()){
+					if item.p.T=="enter"{queue(packet{T:"return",N:item.p.N,Y:5000,S:"input_stale"})}else{receiverSafetyReturn("input_stale")}
+					continue
+				}
 				refreshForegroundRoute()
-				if skipUnconfirmedForegroundInput(item) {continue}
+				if skipUnconfirmedForegroundInput(item) {
+					if foregroundRouteBlocked(){noteInjectionFailure("foreground_unconfirmed")}
+					refreshReceiverLease(epoch)
+					continue
+				}
 				func(){
 					defer diagMark(&diagWorker)()
 					handleRemote(item.p)
 					if item.p.T == "move" || item.p.T == "mouse" || item.p.T == "key" { diagProcessed.Add(1) }
 				}()
+				refreshReceiverLease(epoch)
 			}
 		}
 	}

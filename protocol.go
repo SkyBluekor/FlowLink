@@ -64,6 +64,7 @@ type packet struct {
 	B      uint32 `json:"b,omitempty"`
 	S      string `json:"s,omitempty"`
 	N      int64  `json:"n,omitempty"`
+	Control int64 `json:"control,omitempty"`
 }
 type pairing struct{ Addr, Pin, Secret string }
 
