@@ -52,7 +52,7 @@ func initModernUI() {
 	updateButton = btn("업데이트 확인", 420, 25, 140, 34, idUpdate)
 	label("PC 간 연결  /  입력 · 클립보드 공유", 83, 61, 482, 22, rgb(83, 102, 123), smallFont)
 	statusBox = label("연결되지 않음", 30, 103, 530, 25, rgb(15, 86, 101), fontFor(18, 650))
-	detailBox = label("연결을 설정하세요", 30, 132, 530, 42, rgb(77, 95, 115), smallFont)
+	detailBox = label("연결을 설정하세요", 30, 132, 530, 47, rgb(77, 95, 115), smallFont)
 	label("01    기기 연결", 30, 194, 360, 25, rgb(26, 48, 70), fontFor(17, 650))
 	btn("연결 초기화", 440, 190, 120, 29, idReset)
 	label("노트북에서 수신 시작 후 연결 코드 복사", 30, 222, 530, 22, rgb(82, 99, 118), smallFont)
@@ -71,11 +71,11 @@ func initModernUI() {
 	cbSelect(sideBox, 0)
 	label("전환 정책", 30, 462, 150, 24, rgb(55, 72, 92), 0)
 	modeBox = add("COMBOBOX", "", 0x00210003, 190, 458, 370, 150, idMode)
-	for _, s := range []string{"스마트 · 게임 보호", "자유 전환", "현재 PC 고정"} {
+	for _, s := range []string{"스마트 · 지정 게임/앱만 보호", "자유 전환", "현재 PC 고정"} {
 		cbAdd(modeBox, s)
 	}
 	cbSelect(modeBox, 0)
-	label("추가 보호 앱 (.exe, 쉼표 구분)", 30, 498, 530, 22, rgb(82, 99, 118), smallFont)
+	label("추가 보호 앱 (일반 앱은 항상 허용 · .exe, 쉼표 구분)", 30, 498, 530, 22, rgb(82, 99, 118), smallFont)
 	gameBox = add("EDIT", "", 0x00810080, 30, 522, 530, 29, 0)
 	label("03    자동화 및 공유", 30, 574, 530, 25, rgb(26, 48, 70), fontFor(17, 650))
 	clipBox = add("BUTTON", "클립보드 공유 · 텍스트 / 이미지 / 파일 / 폴더", 0x00010003, 30, 606, 530, 25, idClip)
@@ -229,6 +229,7 @@ func trayMenu() {
 	defer proc(u, "DestroyMenu").Call(menu)
 	proc(u, "AppendMenuW").Call(menu, 0, 1, w("FlowLink 열기"))
 	proc(u, "AppendMenuW").Call(menu, 0, 5, w("고급 입력 제어"))
+	proc(u, "AppendMenuW").Call(menu, 0, 6, w("입력 복구"))
 	proc(u, "AppendMenuW").Call(menu, 0, 3, w("멈춤 진단 기록"))
 	proc(u, "AppendMenuW").Call(menu, 0, 4, w("진단 로그 폴더"))
 	proc(u, "AppendMenuW").Call(menu, 0, 2, w("완전 종료"))
@@ -238,6 +239,7 @@ func trayMenu() {
 		showMain()
 	}
 	if cmd == 5 { showAdvancedSettings() }
+	if cmd == 6 { recoverInput() }
 	if cmd == 3 { markFreeze() }
 	if cmd == 4 { openDiagnosticFolder() }
 	if cmd == 2 {

@@ -205,6 +205,11 @@ var side atomic.Int32
 var mode atomic.Int32
 var rtt atomic.Int64
 var lastPeer atomic.Int64
+var peerLeaseSupported atomic.Bool
+var peerControlLease atomic.Pointer[controlLease]
+type peerReturnNotice struct{epoch uint64;token int64;reason string}
+var peerReturnStatus atomic.Pointer[peerReturnNotice]
+var lastControlAck time.Time // controller UI/hook thread only
 var q eventQueue
 var sessionMu sync.Mutex
 var cancelSession chan struct{}
@@ -554,6 +559,9 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	peerClipboardFeatures.Store(0)
 	peerDesktopPaused.Store(false)
 	peerVersion.Store("")
+	peerLeaseSupported.Store(false)
+	peerControlLease.Store(nil)
+	peerReturnStatus.Store(nil)
 	fileRateLimit.Store(initialFileRate)
 	connected.Store(true)
 	inputInboxRemote.signal()
@@ -596,15 +604,15 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			if p.T == "move" || p.T == "mouse" || p.T == "key" { diagReceived.Add(1) }
 			switch p.T {
 			case "ping":
-				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updatePeerDesktop(p.A);notePeerVersion(p.S)}
-				if !q.push(packet{T: "pong", N: p.N, A:desktopFeatureBits(desktopReady.Load(),privilegedDesktopReady.Load()),S:appVersion}) {
+				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updatePeerDesktop(p.A);notePeerVersion(p.S);notePeerControl(epoch,p)}
+				if !q.push(packet{T: "pong", N: p.N, A:desktopFeatureBits(desktopReady.Load(),privilegedDesktopReady.Load())|featureControlLease,S:appVersion,Control:receiverLeaseToken(epoch)}) {
 					diagnostic("input transport closing: pong queue overflow")
 					return
 				}
 			case "pong":
 				latency:=time.Duration(time.Now().UnixNano()-p.N)
 				rtt.Store(int64(latency))
-				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updatePeerDesktop(p.A);notePeerVersion(p.S);updateFileRate(latency)}
+				if epoch==linkEpoch.Load(){peerClipboardFeatures.Store(p.A & featureImageClipboard);updatePeerDesktop(p.A);notePeerVersion(p.S);notePeerControl(epoch,p);updateFileRate(latency)}
 			case "clip", "clipfiles", "clipimage":
 				if enabledClip.Load() {
 					p.epoch = epoch
@@ -618,9 +626,10 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 				if rl == 1 {
 					reason := "unspecified"
 					switch p.S {
-					case "edge", "cursor_unconfirmed", "desktop_unavailable":
+					case "edge", "cursor_unconfirmed", "desktop_unavailable", "input_unavailable", "input_stale", "receiver_fixed", "receiver_recovery":
 						reason = p.S
 					}
+					peerReturnStatus.Store(&peerReturnNotice{epoch:epoch,token:p.N,reason:reason})
 					diagnostic("peer requested control return reason=" + reason)
 					post.Call(hwnd, wmApp+2, uintptr(p.Y), uintptr(p.N))
 				}
@@ -646,7 +655,7 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 			return
 		case <-ping.C:
 			if time.Now().UnixNano()-lastPeer.Load()>int64(time.Second){updateFileRate(0)}
-			if e := diagnosticWritePacket(c, packet{T: "ping", N: time.Now().UnixNano(), A:desktopFeatureBits(desktopReady.Load(),privilegedDesktopReady.Load()),S:appVersion}); e != nil {
+			if e := diagnosticWritePacket(c, packet{T: "ping", N: time.Now().UnixNano(), A:desktopFeatureBits(desktopReady.Load(),privilegedDesktopReady.Load())|featureControlLease,S:appVersion,Control:receiverLeaseToken(epoch)}); e != nil {
 				return
 			}
 		case <-tick.C:
@@ -731,6 +740,31 @@ func queue(p packet) bool {
 	if p.T == "move" || p.T == "mouse" || p.T == "key" { diagQueued.Add(1) }
 	return true
 }
+func notePeerControl(epoch uint64,p packet) {
+	peerLeaseSupported.Store(p.A&featureControlLease!=0)
+	peerControlLease.Store(&controlLease{epoch:epoch,token:p.Control,at:time.Now()})
+}
+
+// Both physical hooks and the UI timer fail open when actual input is unavailable.
+func checkControllerSafety() {
+	if !active.Load(){return}
+	now:=time.Now()
+	reason:=""
+	if !connected.Load() || now.UnixNano()-lastPeer.Load()>int64(inputSilenceLimit) {
+		reason="transport_silence_or_disconnect"
+	} else if !anchorSet || !desktopHandoffAllowed(localInputAvailable(),peerDesktopPaused.Load()) {
+		reason="input_unavailable"
+	} else {
+		if l:=peerControlLease.Load();l.matches(linkEpoch.Load(),activeToken,now,controlLeaseTimeout)&&l.at.After(lastControlAck){lastControlAck=l.at}
+		if controlLeaseExpired(lastControlAck,now){reason="receiver_lease_expired"}
+	}
+	if reason!="" {
+		localReturn(reason,connected.Load())
+		cooldown=now.Add(2*time.Second)
+		noteEdge("입력 응답 없음 · 로컬 제어 복귀")
+	}
+}
+
 func localReturn(reason string, notify bool) {
 	finishControllerHandoff(reason, notify, nil)
 }
@@ -757,6 +791,15 @@ func returnAt(y int32, token int64) {
 		return
 	}
 	finishControllerHandoff("peer_return", false, &y)
+	if p:=peerReturnStatus.Load();p!=nil&&p.epoch==linkEpoch.Load()&&p.token==token{
+		switch p.reason {
+		case "edge":noteEdge("화면 경계 · 데스크톱 복귀")
+		case "receiver_fixed":noteEdge("상대 PC 고정 · 전환 차단")
+		case "receiver_recovery":noteEdge("상대 PC에서 입력 복구")
+		case "desktop_unavailable":noteEdge("상대 입력 화면 사용 불가")
+		default:noteEdge("상대 입력 응답 없음 · 안전 복귀")
+		}
+	}
 }
 
 type mouseHook struct {
@@ -829,6 +872,7 @@ var mouseCallback, keyCallback uintptr
 func recoverInput() {
 	diagnostic("input hook recovery reason=manual_recovery")
 	localReturn("manual_recovery", true)
+	if role.Load()==2 {requestReceiverRecovery()}
 	clear(keys)
 	clear(buttons)
 	// Preserve suppressed releases until observed; do not release local keys
@@ -869,14 +913,13 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 			return 1
 		}
 	}
-	if !connected.Load() && active.Load() {
-		localReturn("disconnected", false)
-	}
+	checkControllerSafety()
 	if active.Load() {
 		if typ == wmMouseMove {
 			// Hook blocks local motion; measure relative to the actual parked position.
 			if !anchorSet {
-				return 1
+				localReturn("anchor_unavailable",true)
+				return pass(mh,n,wparam,lparam)
 			}
 			dx, dy := m.Pt.X-anchor.X, m.Pt.Y-anchor.Y
 			if dx != 0 || dy != 0 {
@@ -910,7 +953,8 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 			if controllerEdgeReady() && atJoiningEdge(s, m.Pt.X, r.L, r.R) && r.height() > 1 {
 				noteEdge("모서리 보호 · 화면 가장자리 가운데로 이동")
 			}
-		} else if controllerEdgeReady() && ((s == 0 && m.Pt.X >= old.X) || (s == 1 && m.Pt.X <= old.X)) {
+		} else if ((s == 0 && m.Pt.X >= old.X) || (s == 1 && m.Pt.X <= old.X)) {
+			if reason:=controllerEdgeBlockReason();reason!="" {deferredEdge=edgeIntent{};noteEdge(reason);return pass(mh,n,wparam,lparam)}
 			if localHeld() {
 				deferredEdge = edgeIntent{}
 				noteEdge("키 또는 버튼 누름 · 놓고 다시 이동")
@@ -928,7 +972,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 						noteEdge("활성 앱 확인 중")
 					}
 					requestControllerForegroundRefresh()
-				}
+				} else {noteEdge("보호 앱 · 전환하지 않음")}
 			}
 		} else {
 			deferredEdge = edgeIntent{}
@@ -937,9 +981,18 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 	return pass(mh, n, wparam, lparam)
 }
 // Shared gates for immediate and deferred handoff. Never relax game or desktop protection.
-func controllerEdgeReady() bool {
-	return role.Load() == 1 && !active.Load() && mh != 0 && connected.Load() && desktopHandoffAllowed(localInputAvailable(), peerDesktopPaused.Load()) && mode.Load() != 2 && time.Now().After(cooldown)
+func controllerEdgeBlockReason() string {
+	switch {
+	case !connected.Load(): return "연결 끊김 · 전환 불가"
+	case role.Load()!=1 || active.Load() || mh==0 || kh==0: return "입력 제어 대기"
+	case !peerLeaseSupported.Load(): return "양쪽 FlowLink 0.3.12 이상 필요"
+	case !desktopHandoffAllowed(localInputAvailable(),peerDesktopPaused.Load()): return "입력 화면 사용 불가"
+	case mode.Load()==2: return "현재 PC 고정 · 전환하지 않음"
+	case time.Now().Before(cooldown): return "안전 복귀 후 잠시 대기"
+	default:return ""
+	}
 }
+func controllerEdgeReady() bool {return controllerEdgeBlockReason()==""}
 
 func beginEdgeHandoff(pos point, r rect) bool {
 	if !controllerEdgeReady() || !edgePoint(side.Load(), pos.X, pos.Y, r.L, r.T, r.R, r.B) || localHeld() {
@@ -947,7 +1000,7 @@ func beginEdgeHandoff(pos point, r rect) bool {
 	}
 	if mode.Load() == 0 {
 		h, _, _ := foreground.Call()
-		if blocked.Load() || (h != 0 && h != cachedForeground) { return false }
+		if blocked.Load() || (h != 0 && h != cachedForeground) {noteEdge("보호 앱 또는 활성 앱 확인 중");return false}
 	}
 	if time.Now().UnixNano()-lastPeer.Load() > int64(inputSilenceLimit) {
 		noteEdge("통신 응답 대기 · 복구 후 전환")
@@ -972,12 +1025,13 @@ func beginEdgeHandoff(pos point, r rect) bool {
 	anchorSet = true
 	controlSerial++
 	activeToken = controlSerial
+	lastControlAck=time.Now()
 	active.Store(true)
 	if !queue(packet{T: "enter", N: activeToken, A: uint32(side.Load()), Y: clamp((pos.Y-r.T)*10000/(r.height()-1), 0, 10000)}) {
 		localReturn("enter_send_failed", false)
 		return false
 	}
-	noteEdge("노트북 전환 완료")
+	noteEdge("노트북 전환 · 입력 확인 대기")
 	return true
 }
 
@@ -1032,7 +1086,12 @@ func keyProc(n int, wparam, lparam uintptr) uintptr {
 		return pass(kh, n, wparam, lparam)
 	}
 	up := m.Flags&0x80 != 0
+	if role.Load()==2 && m.VK==0x7b && !up && physicallyDown(0x11) && physicallyDown(0x12) {
+		requestReceiverRecovery()
+		return 1
+	}
 	if role.Load() == 1 { deferredEdge = edgeIntent{} }
+	checkControllerSafety()
 	if role.Load() != 1 || !active.Load() {
 		if localPasteKey(m.VK, up) {
 			return 1
@@ -1170,6 +1229,8 @@ func mouseData(p packet) uint32 {
 	return 0
 }
 func releaseRemote() {
+	remoteWorkerLease.Store(nil)
+	receiverUnhealthySince=time.Time{}
 	if !desktopReady.Load() && !privilegedDesktopReady.Load() {
 		// No authorized desktop is available; discard stale held state.
 		clear(remoteHeldKeys);clear(remoteHeldButtons);clear(failedKeyUps);clear(failedMouseUps)
@@ -1203,8 +1264,10 @@ func handleRemote(p packet) {
 	switch p.T {
 	case "enter":
 		releaseRemote()
+		if mode.Load()==2 {queue(packet{T:"return",N:p.N,Y:5000,S:"receiver_fixed"});return}
 		r := screen()
 		if r.width() < 3 || r.height() < 3 {
+			queue(packet{T:"return",N:p.N,Y:5000,S:"input_unavailable"})
 			return
 		}
 		remoteSide = p.A
@@ -1250,8 +1313,7 @@ func handleRemote(p packet) {
 			if remoteSide==0 && p.X<0 {startX=r.L}
 			if remoteSide==1 && p.X>0 {startX=r.R-1}
 		}
-		if remoteReturnGuard.update(remoteSide, startX, p.X, p.Y, r.L, r.R, eligible && atEdge, time.Now()) &&
-			!cursorOverTaskbar() {
+		if remoteReturnGuard.update(remoteSide,startX,p.X,p.Y,r.L,r.R,eligible && atEdge && remoteLast.Y>r.T+10 && remoteLast.Y<r.B-11,time.Now()) && !cursorOverTaskbar() {
 			diagnostic("receiver deliberate edge return (physical edge)")
 			y := remoteLast.Y
 			releaseRemote()
@@ -1345,8 +1407,6 @@ func retryFailedReleases() {
 		}
 	}
 }
-var knownGames = map[string]bool{"lostark.exe": true, "league of legends.exe": true, "valorant-win64-shipping.exe": true, "cs2.exe": true, "overwatch.exe": true, "fortniteclient-win64-shipping.exe": true, "r5apex.exe": true, "tslgame.exe": true, "diablo iv.exe": true, "pathofexile.exe": true, "pathofexile_x64.exe": true, "pathofexilesteam.exe": true, "pathofexile2.exe": true, "pathofexile2steam.exe": true, "eldenring.exe": true, "gta5.exe": true, "minecraft.windows.exe": true, "robloxplayerbeta.exe": true}
-var allowed = map[string]bool{"chrome.exe": true, "msedge.exe": true, "firefox.exe": true, "brave.exe": true, "opera.exe": true, "vivaldi.exe": true, "vlc.exe": true, "potplayermini64.exe": true, "mpv.exe": true, "wmplayer.exe": true, "video.ui.exe": true, "explorer.exe": true, "applicationframehost.exe": true, "flowlink.exe": true, "taskmgr.exe": true, "nvcplui.exe": true, "memreduct.exe": true, "memreduct64.exe": true, "screenclippinghost.exe": true, "snippingtool.exe": true, "searchhost.exe": true, "startmenuexperiencehost.exe": true, "shellexperiencehost.exe": true}
 
 func activeApp() (string, bool) {
 	h, _, _ := foreground.Call()
@@ -1371,39 +1431,8 @@ func activeApp() (string, bool) {
 		}
 		closeHandle.Call(p)
 	}
-	if knownGames[name] {
-		return name, true
-	}
-	custom, _ := customGames.Load().(string)
-	for _, s := range strings.Split(custom, ",") {
-		if s = strings.TrimSpace(strings.ToLower(s)); s != "" && s == name {
-			return name, true
-		}
-	}
-	if allowed[name] {
-		return name, false
-	}
-	if cn=="#32768" || cn=="NotifyIconOverflowWindow" || cn=="TopLevelWindowForOverflowXamlIsland" {return name,false}
-	// A normal framed/maximized window is not a fullscreen game.
-	style,_,_:=proc(u,"GetWindowLongPtrW").Call(h,uintptr(uint32(0xfffffff0)))
-	if style&0x00c00000!=0 {return name,false}
-	var wr rect
-	var mi struct {
-		Size          uint32
-		Monitor, Work rect
-		Flags         uint32
-	}
-	mi.Size = uint32(unsafe.Sizeof(mi))
-	m, _, _ := monitorFrom.Call(h, 2)
-	if v, _, _ := getRect.Call(h, ptr(&wr)); v != 0 && m != 0 {
-		if v, _, _ := monitorInfo.Call(m, ptr(&mi)); v != 0 {
-			r := mi.Monitor
-			if wr.L <= r.L+2 && wr.T <= r.T+2 && wr.R >= r.R-2 && wr.B >= r.B-2 {
-				return name, true
-			}
-		}
-	}
-	return name, false
+	custom,_:=customGames.Load().(string)
+	return name, smartAppReason(name,custom)!=""
 }
 func readClipboard() (string, bool) {
 	v, _, _ := openClip.Call(hwnd)
@@ -1492,6 +1521,7 @@ func refreshSmartProtection(force bool) {
 		cachedForeground = 0
 		return
 	}
+	if appName!=name {edgeNote=""}
 	appName = name
 	if blocked.Swap(protect) != protect {
 		diagnostic(fmt.Sprintf("smart protection active=%t app=%q", protect, appName))
@@ -1522,11 +1552,7 @@ func uiTick() {
 			rememberUI()
 		}
 	}
-	if role.Load() == 1 && active.Load() && (!connected.Load() || time.Now().UnixNano()-lastPeer.Load() > int64(inputSilenceLimit)) {
-		diagnostic("controller safety return: transport silence or disconnected")
-		localReturn("transport_silence_or_disconnect", connected.Load())
-		edgeNote = "연결 지연 · 로컬 제어로 안전 복귀"
-	}
+	checkControllerSafety()
 	clipboardPoll()
 
 	fs := getFileStatus()
@@ -1542,7 +1568,7 @@ func uiTick() {
 			} else if mode.Load() == 2 {
 				s = "연결됨 · 현재 PC 고정"
 			} else if mode.Load() == 0 && blocked.Load() {
-				s = "연결됨 · 게임/전체화면 보호"
+				s = "연결됨 · 지정 게임/앱 보호"
 			} else {
 				s = "연결됨 · 데스크톱 제어 중"
 			}
@@ -1558,14 +1584,23 @@ func uiTick() {
 			if role.Load() == 2 && remoteInjectionWarning.Load() {
 				d += "\r\n입력 보류 · 진단 로그 확인 (연결 유지)"
 			}
-			if role.Load() == 1 {
-				if mode.Load() == 0 && blocked.Load() {
-					d += "\r\n보호 앱: " + appName
-				} else if edgeNote != "" {
-					d += "\r\n" + edgeNote
-				} else {
-					d += "\r\n경계 전환 대기"
+			if role.Load() == 1 || role.Load() == 2 {
+				custom,_:=customGames.Load().(string)
+				name:=appName
+				if name=="" {name="앱 이름 확인 불가"}
+				switch switchPolicyReason(mode.Load(),name,custom) {
+				case "fixed": d+="\r\n고정 · "+name
+				case "game": d+="\r\n차단(기본 게임) · "+name
+				case "custom": d+="\r\n차단(추가 지정) · "+name
+				default: d+="\r\n허용 · "+name
 				}
+				if role.Load()==2 {
+					if remoteOn.Load(){d+="\r\n원격 입력 수신 중"}else{d+="\r\n원격 입력 대기"}
+				} else if active.Load() && peerControlLease.Load().matches(linkEpoch.Load(),activeToken,time.Now(),controlLeaseTimeout) {
+					d+="\r\n원격 입력 확인됨"
+				} else if edgeNote!="" {
+					d+="\r\n"+edgeNote
+				} else {d+="\r\n경계 전환 대기"}
 			}
 		}
 	}
