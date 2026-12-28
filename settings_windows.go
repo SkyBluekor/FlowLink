@@ -21,7 +21,8 @@ type config struct {
 	Code               string
 	Side, Mode         int32
 	Clipboard, Startup bool
-	Games              string
+	Games              string // legacy custom protection list
+	AllowedApps        string // explicit allow overrides
 	Cert, Key          []byte
 	Secret             string
 }
@@ -172,7 +173,6 @@ func rememberUI() {
 	cfg.Side = side.Load()
 	cfg.Mode = mode.Load()
 	cfg.Clipboard = enabledClip.Load()
-	cfg.Games = readText(gameBox)
 	saveConfig()
 }
 func restoreUI() {
@@ -180,8 +180,8 @@ func restoreUI() {
 	side.Store(cfg.Side)
 	cbSelect(modeBox, int(cfg.Mode))
 	mode.Store(cfg.Mode)
-	txt(gameBox, cfg.Games)
-	customGames.Store(cfg.Games)
+	policyRules.Store(switchRules{Blocked:cfg.Games,Allowed:cfg.AllowedApps})
+	refreshPolicySummary()
 	if !cfg.Clipboard {
 		send.Call(clipBox, 0xf1, 0, 0)
 		enabledClip.Store(false)
@@ -196,6 +196,15 @@ func restoreUI() {
 		describe("자동 실행 등록 실패 · Windows 시작 앱 설정 확인")
 	}
 }
+func saveAppRules(r switchRules) bool {
+	cfg.Games=r.Blocked
+	cfg.AllowedApps=r.Allowed
+	policyRules.Store(r)
+	saveConfig()
+	b,e:=json.Marshal(cfg)
+	return e==nil&&string(b)==lastSaved
+}
+
 func restoreConnection() {
 	if cfg.Role == 2 {
 		receiver(localAddress())
