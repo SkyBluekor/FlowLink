@@ -82,3 +82,9 @@ func TestNearEdgeDeliberateReturn(t *testing.T) {
 		for i:=0;i<20;i++ {if g.update(side,edge,dx,0,0,1920,false,now){t.Fatal("protected return")}}
 	}
 }
+
+func TestControllerParkingTolerance(t *testing.T){
+	if !cursorPositionMatches(970,544,960,540,controllerParkTolerance){t.Fatal("small controller movement rejected")}
+	if cursorPositionMatches(1919,540,960,540,controllerParkTolerance)||cursorPositionMatches(973,540,960,540,controllerParkTolerance){t.Fatal("unconfirmed anchor accepted")}
+	if cursorPositionMatches(970,544,960,540,cursorConfirmTolerance){t.Fatal("receiver tolerance was relaxed")}
+}

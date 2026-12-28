@@ -7,6 +7,10 @@ import "time"
 // Treat small coordinate differences as success; use a longer bounded wait
 // only when initially entering the receiving desktop.
 const cursorConfirmTolerance int32 = 2
+// The sender anchors to the measured position, not the requested center.
+// Accept a small physical mouse motion during parking, but never an edge
+// or distant position. Receiver target confirmation remains strict.
+const controllerParkTolerance int32 = 12
 const cursorMoveConfirmTimeout = 16 * time.Millisecond
 const cursorEnterConfirmTimeout = 64 * time.Millisecond
 const cursorFailureTimeout = 900 * time.Millisecond

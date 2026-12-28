@@ -10,7 +10,6 @@ import (
 	"flowlink/internal/wininput"
 	"flowlink/internal/secureinput"
 	"net"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -181,7 +180,7 @@ const (
 	idRecover   = 114
 )
 
-var hwnd, codeBox, statusBox, detailBox, sideBox, modeBox, clipBox, gameBox, addrBox, btnReceive, btnConnect, btnStop uintptr
+var hwnd, codeBox, statusBox, detailBox, sideBox, modeBox, clipBox, addrBox, btnReceive, btnConnect, btnStop uintptr
 var font uintptr
 var fileBox, allowFileBox uintptr
 var allowFiles, fileBusy atomic.Bool
@@ -229,9 +228,10 @@ var lastEdgeDiagnostic string
 
 func noteEdge(s string) {
 	edgeNote = s
-	if lastEdgeDiagnostic != s {
-		lastEdgeDiagnostic = s
-		diagnostic("controller edge: " + s)
+	entry:=fmt.Sprintf("%s app=%q policy=%s",s,appName,switchPolicyReason(mode.Load(),appName,currentSwitchRules()))
+	if lastEdgeDiagnostic != entry {
+		lastEdgeDiagnostic = entry
+		diagnostic("controller edge: "+entry)
 	}
 }
 
@@ -260,7 +260,7 @@ var remoteHeldKeys = map[uint32]packet{}
 var remoteHeldButtons = map[uint32]packet{}
 var lastClipSeq uintptr
 var ignoreClip string
-var customGames atomic.Value
+var policyRules atomic.Value
 var clipboardOut = make(chan packet, 1)
 
 func say(s string)      { statusMu.Lock(); status = s; statusMu.Unlock() }
@@ -1008,16 +1008,26 @@ func beginEdgeHandoff(pos point, r rect) bool {
 	}
 	pendingCursorReturn = cursorReturn{}
 	target := point{r.L + r.width()/2, r.T + r.height()/2}
-	if !inputDesktopReady() || !cursorTargetAllowed(target) || !setControllerCursor(target, "park") {
-		cooldown = time.Now().Add(150 * time.Millisecond)
-		noteEdge("커서 고정 실패 · 경계에서 다시 시도")
+	if !inputDesktopReady(){
+		cooldown=time.Now().Add(150*time.Millisecond)
+		noteEdge("입력 화면 사용 불가")
+		return false
+	}
+	if !cursorTargetAllowed(target){
+		cooldown=time.Now().Add(150*time.Millisecond)
+		noteEdge("앱의 커서 이동 제한 · 전환 불가")
+		return false
+	}
+	if !setControllerCursor(target,"park"){
+		cooldown=time.Now().Add(150*time.Millisecond)
+		noteEdge("커서 이동 API 실패 · 다시 시도")
 		return false
 	}
 	parked, ok := readCursorPosition()
-	if !ok || !cursorPositionMatches(parked.X, parked.Y, target.X, target.Y, cursorConfirmTolerance) {
-		diagnostic("controller cursor park position unconfirmed")
-		cooldown = time.Now().Add(150 * time.Millisecond)
-		noteEdge("커서 고정 실패 · 경계에서 다시 시도")
+	if !ok || !cursorPositionMatches(parked.X,parked.Y,target.X,target.Y,controllerParkTolerance) {
+		diagnostic(fmt.Sprintf("controller cursor park position unconfirmed app=%q read_ok=%t delta=(%d,%d)",appName,ok,parked.X-target.X,parked.Y-target.Y))
+		cooldown = time.Now().Add(150*time.Millisecond)
+		noteEdge("커서 위치 확인 실패 · 다시 시도")
 		return false
 	}
 	anchor = parked
@@ -1419,20 +1429,8 @@ func activeApp() (string, bool) {
 	if cn == "Progman" || cn == "WorkerW" || cn == "Shell_TrayWnd" || cn == "Shell_SecondaryTrayWnd" {
 		return "Windows 바탕화면", false
 	}
-	var pid uint32
-	windowPID.Call(h, ptr(&pid))
-	p, _, _ := openProcess.Call(0x1000, 0, uintptr(pid))
-	name := ""
-	if p != 0 {
-		b := make([]uint16, 1024)
-		n := uint32(len(b))
-		if v, _, _ := queryImage.Call(p, 0, ptr(&b[0]), ptr(&n)); v != 0 {
-			name = strings.ToLower(filepath.Base(syscall.UTF16ToString(b)))
-		}
-		closeHandle.Call(p)
-	}
-	custom,_:=customGames.Load().(string)
-	return name, smartAppReason(name,custom)!=""
+	name:=windowExeName(h)
+	return name,currentSwitchRules().protected(name)
 }
 func readClipboard() (string, bool) {
 	v, _, _ := openClip.Call(hwnd)
@@ -1545,7 +1543,6 @@ func uiTick() {
 		mode.Store(newMode)
 		v, _, _ := send.Call(clipBox, 0xf0, 0, 0)
 		enabledClip.Store(v == 1)
-		customGames.Store(readText(gameBox))
 		refreshSmartProtection(tickCount%15 == 0)
 		retryDeferredEdge()
 		if tickCount%15 == 0 {
@@ -1585,13 +1582,14 @@ func uiTick() {
 				d += "\r\n입력 보류 · 진단 로그 확인 (연결 유지)"
 			}
 			if role.Load() == 1 || role.Load() == 2 {
-				custom,_:=customGames.Load().(string)
 				name:=appName
 				if name=="" {name="앱 이름 확인 불가"}
-				switch switchPolicyReason(mode.Load(),name,custom) {
+				switch switchPolicyReason(mode.Load(),name,currentSwitchRules()) {
 				case "fixed": d+="\r\n고정 · "+name
 				case "game": d+="\r\n차단(기본 게임) · "+name
-				case "custom": d+="\r\n차단(추가 지정) · "+name
+				case "custom": d+="\r\n차단(사용자 지정) · "+name
+				case "allow_override":d+="\r\n허용(사용자 지정) · "+name
+				case "free":d+="\r\n허용(자유 전환) · "+name
 				default: d+="\r\n허용 · "+name
 				}
 				if role.Load()==2 {
@@ -1704,6 +1702,8 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 			}
 		case idFreeze:
 			markFreeze()
+		case idAppPolicy:
+			showAppPolicy()
 		case idUpdate:
 			startUpdateCheck()
 		case idRecover:
