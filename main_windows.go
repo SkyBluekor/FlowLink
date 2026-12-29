@@ -10,6 +10,7 @@ import (
 	"flowlink/internal/wininput"
 	"flowlink/internal/secureinput"
 	"net"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -1891,8 +1892,32 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 	v, _, _ := def.Call(h, uintptr(m), wp, lp)
 	return v
 }
+// Request elevation through Windows consent before installing input hooks.
+func ensureInputElevation() bool {
+	var token uintptr
+	adv := syscall.NewLazyDLL("advapi32.dll")
+	process, _, _ := proc(k, "GetCurrentProcess").Call()
+	ok, _, _ := proc(adv, "OpenProcessToken").Call(process, 8, ptr(&token))
+	if ok == 0 { return false }
+	defer closeHandle.Call(token)
+	var elevated, size uint32
+	ok, _, _ = proc(adv, "GetTokenInformation").Call(token, 20, ptr(&elevated), 4, ptr(&size))
+	if ok == 0 { return false }
+	if elevated != 0 { return true }
+	exe, err := os.Executable()
+	if err != nil { return false }
+	args := make([]string, 0, len(os.Args)-1)
+	for _, arg := range os.Args[1:] { args = append(args, syscall.EscapeArg(arg)) }
+	result, _, _ := proc(syscall.NewLazyDLL("shell32.dll"), "ShellExecuteW").Call(0, w("runas"), w(exe), w(strings.Join(args, " ")), 0, 1)
+	if result <= 32 {
+		proc(u, "MessageBoxW").Call(0, w("관리자 권한 실행이 취소되었거나 실패했습니다."), w("FlowLink"), 0x30)
+	}
+	return false
+}
+
 func main() {
 	runtime.LockOSThread()
+	if !ensureInputElevation() { return }
 	mutex, _, err := proc(k, "CreateMutexW").Call(0, 0, w("Local\\FlowLinkDesktop"))
 	if err == syscall.Errno(183) {
 		if old, _, _ := proc(u, "FindWindowW").Call(w("FlowLinkMainWindow"), 0); old != 0 {
