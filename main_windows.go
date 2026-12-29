@@ -947,6 +947,14 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 		old := lastMouse
 		lastMouse = m.Pt
 		r := screen()
+		// The previous hook sample can be stale after cursor parking, a
+		// desktop change or a foreground application moving the pointer.
+		// At the joining edge, prefer the actual pre-dispatch cursor.
+		if atJoiningEdge(side.Load(), m.Pt.X, r.L, r.R) {
+			if actual, ok := readCursorPosition(); ok {
+				old = actual
+			}
+		}
 		s := side.Load()
 		if !edgePoint(s, m.Pt.X, m.Pt.Y, r.L, r.T, r.R, r.B) {
 			deferredEdge = edgeIntent{}
@@ -976,6 +984,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 			}
 		} else {
 			deferredEdge = edgeIntent{}
+			noteEdge("화면 경계 도달 · 전환 방향 불일치")
 		}
 	}
 	return pass(mh, n, wparam, lparam)
