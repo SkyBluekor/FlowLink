@@ -1552,6 +1552,34 @@ func refreshSmartProtection(force bool) {
 }
 
 // Sample outside the low-level hook; never change cursor or input state here.
+// Observe real cursor motion independently of hook delivery. Require a fresh
+// outward movement from inside the screen; never switch on a stationary edge.
+var fallbackPos point
+var fallbackValid bool
+var fallbackWindow uintptr
+var fallbackEpoch uint64
+var fallbackSide int32
+
+func pollControllerEdge() {
+	if !controllerEdgeReady() || localHeld() || !pendingCursorReturn.until.IsZero() {
+		fallbackValid = false
+		return
+	}
+	p, ok := readCursorPosition()
+	if !ok { fallbackValid = false; return }
+	h, _, _ := foreground.Call()
+	r := screen()
+	s := side.Load()
+	epoch := linkEpoch.Load()
+	old := fallbackPos
+	valid := fallbackValid && fallbackWindow == h && fallbackEpoch == epoch && fallbackSide == s
+	fallbackPos, fallbackValid, fallbackWindow, fallbackEpoch, fallbackSide = p, true, h, epoch, s
+	if !valid || !deferredEdge.until.IsZero() || !edgePoint(s,p.X,p.Y,r.L,r.T,r.R,r.B) || atJoiningEdge(s,old.X,r.L,r.R) { return }
+	if (s == 0 && p.X <= old.X) || (s == 1 && p.X >= old.X) { return }
+	deferredEdge = edgeIntent{until:time.Now().Add(edgeIntentLifetime),window:h,epoch:epoch,desktop:desktopGeneration.Load(),side:s,mode:mode.Load()}
+	retryDeferredEdge()
+}
+
 func probeControllerEdge() {
 	if role.Load()!=1 || !connected.Load() || active.Load() || time.Since(lastEdgeProbe)<time.Second {return}
 	lastEdgeProbe=time.Now()
@@ -1590,6 +1618,7 @@ func uiTick() {
 		}
 	}
 	checkControllerSafety()
+	pollControllerEdge()
 	probeControllerEdge()
 	clipboardPoll()
 
