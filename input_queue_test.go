@@ -75,3 +75,19 @@ func TestStaleReturn(t *testing.T) {
 		t.Fatal("wrong ownership token")
 	}
 }
+
+func TestInputInboxRecycleOwnership(t *testing.T) {
+	q := newInputInbox()
+	q.push(1, packet{T: "key", A: 65})
+	first := q.drain()
+	q.push(1, packet{T: "key", A: 66})
+	if first[0].p.A != 65 { t.Fatal("active batch overwritten") }
+	q.recycle(first)
+	second := q.drain()
+	q.push(1, packet{T: "key", A: 67})
+	if second[0].p.A != 66 { t.Fatal("second batch overwritten") }
+	q.recycle(second)
+	third := q.drain()
+	if len(third) != 1 || third[0].p.A != 67 { t.Fatal("recycled buffer corrupted input") }
+	q.recycle(third)
+}

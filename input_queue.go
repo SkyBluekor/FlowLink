@@ -15,6 +15,7 @@ type incomingInput struct {
 type inputInbox struct {
 	mu    sync.Mutex
 	items []incomingInput
+	spare []incomingInput
 	wake  chan struct{}
 }
 
@@ -49,8 +50,20 @@ func (q *inputInbox) drain() []incomingInput {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	items := q.items
-	q.items = nil
+	q.items = q.spare
+	q.spare = nil
 	return items
+}
+
+// recycle is called only after the consumer finishes reading the batch.
+func (q *inputInbox) recycle(items []incomingInput) {
+	if cap(items) == 0 { return }
+	clear(items)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if cap(items) > cap(q.spare) {
+		q.spare = items[:0]
+	}
 }
 
 const returnEntryDelay = 150 * time.Millisecond

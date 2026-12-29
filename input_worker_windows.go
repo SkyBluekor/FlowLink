@@ -65,9 +65,11 @@ func refreshReceiverLease(epoch uint64) {
 func handleReceiverRecovery() {
 	if !receiverRecoveryRequested.Swap(false){return}
 	receiverSafetyReturn("receiver_recovery")
-	for _,item:=range inputInboxRemote.drain(){
+	items := inputInboxRemote.drain()
+	for _,item:=range items{
 		if item.p.T=="enter"&&item.epoch==linkEpoch.Load(){queue(packet{T:"return",N:item.p.N,Y:5000,S:"receiver_recovery"})}
 	}
+	inputInboxRemote.recycle(items)
 }
 
 
@@ -152,6 +154,7 @@ func inputWorker() {
 				}()
 				refreshReceiverLease(epoch)
 			}
+			inputInboxRemote.recycle(items)
 		}
 	}
 }
