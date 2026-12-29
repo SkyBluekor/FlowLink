@@ -961,7 +961,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 			} else {
 				h, _, _ := foreground.Call()
 				currentMode := mode.Load()
-				if currentMode != 0 || h != cachedForeground || !blocked.Load() {
+				{
 					// Park the cursor after Windows has finished dispatching this hook.
 					deferredEdge = edgeIntent{
 						until: time.Now().Add(edgeIntentLifetime), window: h,
@@ -972,7 +972,7 @@ func mouseProc(n int, wparam, lparam uintptr) uintptr {
 						noteEdge("활성 앱 확인 중")
 					}
 					requestControllerForegroundRefresh()
-				} else {noteEdge("보호 앱 · 전환하지 않음")}
+				}
 			}
 		} else {
 			deferredEdge = edgeIntent{}
@@ -1000,7 +1000,8 @@ func beginEdgeHandoff(pos point, r rect) bool {
 	}
 	if mode.Load() == 0 {
 		h, _, _ := foreground.Call()
-		if blocked.Load() || (h != 0 && h != cachedForeground) {noteEdge("보호 앱 또는 활성 앱 확인 중");return false}
+		if h != cachedForeground {noteEdge("활성 앱 확인 중");return false}
+		if blocked.Load() {noteEdge("보호 앱 · 전환하지 않음");return false}
 	}
 	if time.Now().UnixNano()-lastPeer.Load() > int64(inputSilenceLimit) {
 		noteEdge("통신 응답 대기 · 복구 후 전환")
@@ -1061,7 +1062,12 @@ func retryDeferredEdge() {
 		// cursor. Wait for a fresh sample while the edge intent remains valid.
 		return
 	}
-	if intent.mode == 0 && h != cachedForeground { return }
+	if intent.mode == 0 {
+		refreshSmartProtection(true)
+		current, _, _ := foreground.Call()
+		if current != h { deferredEdge = edgeIntent{}; return }
+		if h != cachedForeground { noteEdge("활성 앱 확인 중"); return }
+	}
 	deferredEdge = edgeIntent{} // one attempt, never replay a click or drag
 	beginEdgeHandoff(pos, r)
 }
