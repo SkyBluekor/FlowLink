@@ -1052,14 +1052,21 @@ func retryDeferredEdge() {
 	h, _, _ := foreground.Call()
 	r := screen()
 	pos, ok := readCursorPosition()
-	if !controllerEdgeReady() || mode.Load() != intent.mode || localHeld() ||
+	if reason := controllerEdgeBlockReason(); reason != "" {
+		noteEdge(reason)
+		deferredEdge = edgeIntent{}
+		return
+	}
+	if mode.Load() != intent.mode || localHeld() ||
 		!intent.matches(time.Now(), h, linkEpoch.Load(), desktopGeneration.Load(), side.Load()) {
+		diagnostic(fmt.Sprintf("controller edge cancelled app=%q expired=%t window_changed=%t mode_changed=%t held=%t epoch_changed=%t desktop_changed=%t side_changed=%t", appName, time.Now().After(intent.until), h != intent.window, mode.Load() != intent.mode, localHeld(), linkEpoch.Load() != intent.epoch, desktopGeneration.Load() != intent.desktop, side.Load() != intent.side))
 		deferredEdge = edgeIntent{}
 		return
 	}
 	if !ok || !edgePoint(intent.side, pos.X, pos.Y, r.L, r.T, r.R, r.B) {
 		// The posted message can be handled before Windows updates the
 		// cursor. Wait for a fresh sample while the edge intent remains valid.
+		if !ok { noteEdge("커서 위치 읽기 실패") } else { noteEdge("화면 경계 위치 확인 대기") }
 		return
 	}
 	if intent.mode == 0 {
