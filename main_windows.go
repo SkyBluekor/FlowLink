@@ -1031,8 +1031,12 @@ func beginEdgeHandoff(pos point, r rect) bool {
 		return false
 	}
 	if !setControllerCursor(target,"park"){
+		cursorFailureWindow, _, _ = foreground.Call()
+		cursorFailureMoves = uint64(diagHook.Load())
+		deferredEdge = edgeIntent{}
+		fallbackValid = false
 		cooldown=time.Now().Add(150*time.Millisecond)
-		noteEdge("커서 이동 API 실패 · 다시 시도")
+		noteEdge("커서 이동 제한 · 다른 창에서 다시 시도")
 		return false
 	}
 	parked, ok := readCursorPosition()
@@ -1560,7 +1564,20 @@ var fallbackWindow uintptr
 var fallbackEpoch uint64
 var fallbackSide int32
 
+var cursorFailureWindow uintptr
+var cursorFailureMoves uint64
+
 func pollControllerEdge() {
+	if cursorFailureWindow != 0 {
+		h, _, _ := foreground.Call()
+		if h == cursorFailureWindow && uint64(diagHook.Load()) == cursorFailureMoves {
+			fallbackValid = false
+			return
+		}
+		cursorFailureWindow = 0
+		fallbackValid = false
+	}
+
 	if !controllerEdgeReady() || localHeld() || !pendingCursorReturn.until.IsZero() {
 		fallbackValid = false
 		return
@@ -1584,7 +1601,7 @@ func probeControllerEdge() {
 	if role.Load()!=1 || !connected.Load() || active.Load() || time.Since(lastEdgeProbe)<time.Second {return}
 	lastEdgeProbe=time.Now()
 	moves:=uint64(diagHook.Load())
-	if moves==lastEdgeProbeMoves {return}
+	if moves==lastEdgeProbeMoves && cursorFailureWindow==0 {return}
 	lastEdgeProbeMoves=moves
 	p,ok:=readCursorPosition()
 	r:=screen()
