@@ -188,6 +188,8 @@ var fileMu sync.Mutex
 var fileStatus = "파일 복사: 연결 후 탐색기에서 Ctrl+C / Ctrl+V"
 var cachedForeground uintptr
 var deferredEdge edgeIntent // UI / low-level hook thread only
+var lastEdgeProbe time.Time
+var lastEdgeProbeMoves uint64
 var scale = 96
 
 func scaled(v int) int      { return v * scale / 96 }
@@ -1549,6 +1551,22 @@ func refreshSmartProtection(force bool) {
 	cachedForeground = h
 }
 
+// Sample outside the low-level hook; never change cursor or input state here.
+func probeControllerEdge() {
+	if role.Load()!=1 || !connected.Load() || active.Load() || time.Since(lastEdgeProbe)<time.Second {return}
+	lastEdgeProbe=time.Now()
+	moves:=uint64(diagHook.Load())
+	if moves==lastEdgeProbeMoves {return}
+	lastEdgeProbeMoves=moves
+	p,ok:=readCursorPosition()
+	r:=screen()
+	var clip rect
+	clipped,_,_:=clipRect.Call(ptr(&clip))
+	h,_,_:=foreground.Call()
+	name,_:=activeApp()
+	diagnostic(fmt.Sprintf("edge probe app=%q hwnd=%x cursor=%v cursor_ok=%t hook=%v screen=%v clip=%v clip_ok=%t side=%d mode=%d dpi=%d edge=%t held=%t pending=%t gate=%q",name,h,p,ok,lastMouse,r,clip,clipped!=0,side.Load(),mode.Load(),scale,edgePoint(side.Load(),p.X,p.Y,r.L,r.T,r.R,r.B),localHeld(),!deferredEdge.until.IsZero(),controllerEdgeBlockReason()))
+}
+
 func uiTick() {
 	defer func(){diagLastUI.Store(time.Now().UnixNano());diagUI.Store(0);signalUpdateHealth()}()
 	diagUI.Store(time.Now().UnixNano())
@@ -1572,6 +1590,7 @@ func uiTick() {
 		}
 	}
 	checkControllerSafety()
+	probeControllerEdge()
 	clipboardPoll()
 
 	fs := getFileStatus()
