@@ -6,6 +6,7 @@ import (
  "fmt"
  "os"
  "path/filepath"
+ "runtime"
  "time"
 )
 
@@ -17,6 +18,22 @@ func lifecycleRecord(path, event string) bool {
  defer f.Close()
  _, err = fmt.Fprintf(f, "%s pid=%d version=%s %s\r\n", time.Now().Format(time.RFC3339Nano), os.Getpid(), appVersion, event)
  return err == nil && f.Sync() == nil
+}
+
+// Record only stack frames, never panic values or goroutine arguments.
+func diagnosticGuard(name string, fn func()) {
+ defer func(){
+  if p:=recover(); p!=nil {
+   pcs:=make([]uintptr,64)
+   n:=runtime.Callers(2,pcs)
+   frames:=runtime.CallersFrames(pcs[:n])
+   event:="panic worker="+name
+   for { f,more:=frames.Next(); event+=fmt.Sprintf(" %s:%d",f.Function,f.Line); if !more {break} }
+   if dir:=diagnosticDir();dir!="" { lifecycleRecord(filepath.Join(dir,"lifecycle.log"),event) }
+   panic(p)
+  }
+ }()
+ fn()
 }
 
 func beginLifecycle() func(string) {
