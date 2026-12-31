@@ -653,8 +653,10 @@ func runLink(c net.Conn, r *bufio.Reader, ch chan struct{}, gen uint64, rl int32
 	for {
 		select {
 		case <-ch:
+			diagnostic(fmt.Sprintf("link stopped by session role=%d epoch=%d",rl,epoch))
 			return
 		case <-done:
+			diagnostic(fmt.Sprintf("link worker ended role=%d epoch=%d",rl,epoch))
 			return
 		case <-ping.C:
 			if time.Now().UnixNano()-lastPeer.Load()>int64(time.Second){updateFileRate(0)}
