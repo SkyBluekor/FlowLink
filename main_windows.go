@@ -1929,9 +1929,14 @@ func main() {
 		}
 		return
 	}
-	if mutex != 0 {
-		defer closeHandle.Call(mutex)
-	}
+	if mutex == 0 { return }
+	defer closeHandle.Call(mutex)
+	finishLifecycle := beginLifecycle()
+	exitReason := "unexpected_return"
+	defer func() {
+		if p := recover(); p != nil { finishLifecycle("main_panic"); panic(p) }
+		finishLifecycle(exitReason)
+	}()
 	loadConfig()
 	if p := proc(u, "SetProcessDpiAwarenessContext"); p.Find() == nil {
 		p.Call(^uintptr(3))
@@ -1961,10 +1966,12 @@ func main() {
 	wc := wndClass{Icon: appIcon, SmallIcon: appSmallIcon, WndProc: syscall.NewCallback(wnd), Instance: hinst, Cursor: cur, Background: 6, ClassName: cls}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	if v, _, _ := proc(u, "RegisterClassExW").Call(ptr(&wc)); v == 0 {
+		exitReason = "window_class_failed"
 		return
 	}
 	hwnd, _, _ = create.Call(0, cls, w("FlowLink · "+appVersion), 0x00ca0000, 0x80000000, 0x80000000, uintptr(scaled(606)), uintptr(scaled(804)), 0, 0, hinst, 0)
 	if hwnd == 0 {
+		exitReason = "window_create_failed"
 		return
 	}
 	applyWindowIcons()
@@ -1979,6 +1986,7 @@ func main() {
 	mouseCallback = syscall.NewCallback(mouseProc)
 	keyCallback = syscall.NewCallback(keyProc)
 	if !installHooks() {
+		exitReason = "initial_hooks_failed"
 		proc(u, "MessageBoxW").Call(hwnd, w("입력 후크 초기화 실패. 프로그램을 종료합니다."), w("FlowLink"), 0x10)
 		proc(u, "DestroyWindow").Call(hwnd)
 		return
@@ -2001,6 +2009,7 @@ func main() {
 	for {
 		r, _, _ := proc(u, "GetMessageW").Call(ptr(&m), 0, 0, 0)
 		if int32(r) <= 0 {
+			if int32(r) < 0 { exitReason = "message_loop_error" } else { exitReason = "message_loop_quit" }
 			break
 		}
 		proc(u, "TranslateMessage").Call(ptr(&m))
