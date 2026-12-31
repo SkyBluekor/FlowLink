@@ -4,6 +4,7 @@ package main
 
 import (
 	"sync/atomic"
+ "fmt"
 	"flowlink/internal/secureinput"
 	"syscall"
 	"time"
@@ -13,6 +14,7 @@ var desktopReady atomic.Bool
 var peerDesktopPaused atomic.Bool
 var desktopGeneration atomic.Uint64
 var lastDesktopProbe time.Time // input worker only
+var lastDesktopDiagnostic string
 var desktopObserved bool // input worker only
 var uiDesktopGeneration uint64 // UI thread only
 
@@ -40,12 +42,18 @@ func refreshInputDesktop(force bool) {
 		name:=inputDesktopName()
 	ready:=ordinaryDesktop(name,name!="")
 	privileged:=false
+ probeState:="not_needed"
 	if !ready {
+ probeState="broker_missing"
 		if c:=currentSecureClient();c!=nil{
-			if res,e:=c.Probe();e==nil&&res.Status==secureinput.StatusAccepted{privileged=true;rememberSecureCursor(res)}else if e!=nil{dropSecureClient(c)}
+			if res,e:=c.Probe();e==nil&&res.Status==secureinput.StatusAccepted{privileged=true;probeState="accepted";rememberSecureCursor(res)}else if e!=nil{probeState="transport_error";dropSecureClient(c)}else{probeState=fmt.Sprintf("status_%d",res.Status)}
 		}
 	}
-	if desktopObserved&&ready==desktopReady.Load()&&privileged==privilegedDesktopReady.Load(){return}
+	desktopKind:="other"
+ if ready {desktopKind="default"} else if name=="" {desktopKind="unreadable"} else if name=="Winlogon" {desktopKind="winlogon"}
+ state:=desktopKind+"/"+probeState
+ if state!=lastDesktopDiagnostic { diagnostic("desktop probe="+state); lastDesktopDiagnostic=state }
+ if desktopObserved&&ready==desktopReady.Load()&&privileged==privilegedDesktopReady.Load(){return}
 	desktopObserved=true
 	desktopReady.Store(ready)
 	privilegedDesktopReady.Store(privileged)
@@ -100,7 +108,7 @@ func syncDesktopUI() {
 			clear(suppressedMouse)
 			cooldown=time.Now().Add(250*time.Millisecond)
 			if mouseCallback!=0 && keyCallback!=0 {
-				if !installHooks() {diagnostic("ordinary desktop hook restore failed")}
+				if !installHooks() {diagnostic("ordinary desktop hook restore failed")} else {diagnostic("ordinary desktop hook restore succeeded")}
 			}
 			edgeNote="일반 화면 복귀 · 경계 이동 가능"
 		}
@@ -112,5 +120,6 @@ func syncDesktopUI() {
 }
 
 func updatePeerDesktop(bits uint32) {
-	peerDesktopPaused.Store(peerDesktopUnavailable(bits))
+	paused:=peerDesktopUnavailable(bits)
+ if peerDesktopPaused.Swap(paused)!=paused {diagnostic(fmt.Sprintf("peer desktop paused=%t",paused))}
 }
