@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"flowlink/internal/servicestatus"
+ "flowlink/internal/secureinput"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -72,8 +73,9 @@ func diagnosticWatchdog() {
 		count++
 		if count==1 || count%10==0 {
 			s,e:=servicestatus.Query()
-			label:=s.String()
-			if e!=nil {label="query_failed"}
+			agents:=secureinput.ReadAgentRuntimeStatus()
+ label:=fmt.Sprintf("%s pid=%d fresh=%t default=%t winlogon=%t consent=%v",s.String(),s.ProcessID,agents.Fresh,agents.DefaultReady,agents.WinlogonReady,secureinput.ReadConsentFlags())
+			if e!=nil {label="query_failed "+label}
 			if label!=lastServiceStatus {
 				diagnostic("service status="+label)
 				lastServiceStatus=label
@@ -100,7 +102,7 @@ func diagnosticWatchdog() {
 }
 func markFreeze() {
 	diagnosticSnapshot("user_reported_freeze",-1,0)
-	proc(u,"MessageBoxW").Call(hwnd,w("멈춤 시점이 기록되었습니다. 양쪽 PC의 diagnostics.log 및 diagnostics.log.1 파일을 확인하세요."),w("FlowLink 진단"),0x40)
+	proc(u,"MessageBoxW").Call(hwnd,w("멈춤 시점이 기록되었습니다. 양쪽 PC의 diagnostics.log, diagnostics.log.1, lifecycle.log 및 lifecycle.log.1 파일을 확인하세요."),w("FlowLink 진단"),0x40)
 }
 func openDiagnosticFolder() {
 	dir:=diagnosticDir()
