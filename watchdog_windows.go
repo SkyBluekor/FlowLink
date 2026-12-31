@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+ "strings"
 	"flowlink/internal/servicestatus"
  "flowlink/internal/secureinput"
 	"os"
@@ -100,9 +101,18 @@ func diagnosticWatchdog() {
 		if reason!=""{diagnosticSnapshot(reason,cpu,mem)}
 	}
 }
+func recentLifecycleSummary() string {
+ dir:=diagnosticDir()
+ if dir=="" {return "실행 기록 없음"}
+ b,e:=os.ReadFile(filepath.Join(dir,"lifecycle.log"))
+ if e!=nil {return "실행 기록 없음"}
+ lines:=strings.Split(strings.TrimSpace(string(b)),"\n")
+ if len(lines)>6 {lines=lines[len(lines)-6:]}
+ return strings.Join(lines,"\n")
+}
 func markFreeze() {
 	diagnosticSnapshot("user_reported_freeze",-1,0)
-	proc(u,"MessageBoxW").Call(hwnd,w("멈춤 시점이 기록되었습니다. 양쪽 PC의 diagnostics.log, diagnostics.log.1, lifecycle.log 및 lifecycle.log.1 파일을 확인하세요."),w("FlowLink 진단"),0x40)
+	proc(u,"MessageBoxW").Call(hwnd,w("멈춤 시점이 기록되었습니다. 양쪽 PC의 diagnostics.log 및 lifecycle.log를 확인하세요.\n\n최근 실행 기록:\n"+recentLifecycleSummary()),w("FlowLink 진단"),0x40)
 }
 func openDiagnosticFolder() {
 	dir:=diagnosticDir()
