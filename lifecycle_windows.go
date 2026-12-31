@@ -10,13 +10,13 @@ import (
 )
 
 // Lifecycle records are separate from the asynchronous input diagnostics.
-func lifecycleRecord(path, event string) {
- if path == "" { return }
+func lifecycleRecord(path, event string) bool {
+ if path == "" { return false }
  f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
- if err != nil { return }
+ if err != nil { return false }
  defer f.Close()
- _, _ = fmt.Fprintf(f, "%s pid=%d version=%s %s\r\n", time.Now().Format(time.RFC3339Nano), os.Getpid(), appVersion, event)
- _ = f.Sync()
+ _, err = fmt.Fprintf(f, "%s pid=%d version=%s %s\r\n", time.Now().Format(time.RFC3339Nano), os.Getpid(), appVersion, event)
+ return err == nil && f.Sync() == nil
 }
 
 func beginLifecycle() func(string) {
@@ -36,7 +36,6 @@ func beginLifecycle() func(string) {
  }
  lifecycleRecord(path,"start")
  return func(reason string) {
-  lifecycleRecord(path,"exit reason="+reason)
-  _ = os.Remove(marker)
+  if lifecycleRecord(path,"exit reason="+reason) { _ = os.Remove(marker) }
  }
 }
