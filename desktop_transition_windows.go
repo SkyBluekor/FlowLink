@@ -5,7 +5,6 @@ package main
 import (
 	"sync/atomic"
  "fmt"
-	"flowlink/internal/secureinput"
 	"syscall"
 	"time"
 )
