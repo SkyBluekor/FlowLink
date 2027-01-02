@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"strings"
+	"flowlink/internal/secureinput"
+)
 
 // The flag is an availability hint carried in existing ping/pong packets.
 // Old peers ignore it. It never grants permission to inject input.
@@ -25,4 +28,11 @@ func peerDesktopUnavailable(bits uint32) bool {
 
 func desktopHandoffAllowed(localReady, peerPaused bool) bool {
 	return localReady && !peerPaused
+}
+
+
+// A probe for an ordinary elevated app is not evidence that the secure
+// desktop is available. The broker itself still checks consent for every event.
+func secureDesktopProbeAccepted(r secureinput.Response) bool {
+	return r.Status == secureinput.StatusAccepted && (r.Surface == 2 || r.Surface == 3)
 }

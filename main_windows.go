@@ -1894,20 +1894,36 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 	v, _, _ := def.Call(h, uintptr(m), wp, lp)
 	return v
 }
-// Request elevation through Windows consent before installing input hooks.
-func ensureInputElevation() bool {
+// The service-mode app must use the interactive user's normal token. Forcing
+// runas here creates a different logon identity on UAC split-token accounts,
+// which the broker correctly rejects. Standalone installs retain the existing
+// administrator launch for ordinary elevated-app input.
+var serviceModeApp, startupElevated, startupElevationKnown bool
+
+func inputElevation() (bool, bool) {
 	var token uintptr
 	adv := syscall.NewLazyDLL("advapi32.dll")
 	process, _, _ := proc(k, "GetCurrentProcess").Call()
 	ok, _, _ := proc(adv, "OpenProcessToken").Call(process, 8, ptr(&token))
-	if ok == 0 { return false }
+	if ok == 0 { return false, false }
 	defer closeHandle.Call(token)
 	var elevated, size uint32
 	ok, _, _ = proc(adv, "GetTokenInformation").Call(token, 20, ptr(&elevated), 4, ptr(&size))
-	if ok == 0 { return false }
-	if elevated != 0 { return true }
+	return elevated != 0, ok != 0
+}
+
+func ensureInputElevation() bool {
 	exe, err := os.Executable()
 	if err != nil { return false }
+	serviceModeApp = secureinput.IsServiceModeApp(exe)
+	startupElevated, startupElevationKnown = inputElevation()
+	if serviceModeApp {
+		// Even if SCM is temporarily stopped, do not break the login identity.
+		// A manually elevated launch is reported in Advanced Input and logs.
+		return true
+	}
+	if !startupElevationKnown { return false }
+	if startupElevated { return true }
 	args := make([]string, 0, len(os.Args)-1)
 	for _, arg := range os.Args[1:] { args = append(args, syscall.EscapeArg(arg)) }
 	result, _, _ := proc(syscall.NewLazyDLL("shell32.dll"), "ShellExecuteW").Call(0, w("runas"), w(exe), w(strings.Join(args, " ")), 0, 1)
@@ -1983,6 +1999,7 @@ func main() {
 	go diagnosticGuard("diagnosticWatchdog", diagnosticWatchdog)
 	go diagnosticGuard("backgroundVersionCheck", backgroundVersionCheck)
 	diagnostic("FlowLink "+appVersion+" startup")
+	diagnostic(fmt.Sprintf("startup input mode service_install=%t elevated=%t elevation_known=%t", serviceModeApp, startupElevated, startupElevationKnown))
 	go diagnosticGuard("inputWorker", inputWorker)
 	restoreUI()
 	mouseCallback = syscall.NewCallback(mouseProc)

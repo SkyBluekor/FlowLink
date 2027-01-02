@@ -164,3 +164,11 @@ A deliberate return may use the existing two-pixel movement confirmation toleran
 ### 0.3.8 — click/focus transition stability
 
 Keep ordinary OS-checked cursor movement available on the Default desktop during an indeterminate foreground query; unconfirmed clicks/keys and privileged routes still require their existing authorization. Check late cursor confirmation before a safety return, retry only previously injected releases even when stationary, and bound locally coalesced movement to valid wire ranges. Log invalid packet categories and queue-close causes without input contents. Physical two-PC reproduction remains pending.
+
+
+### 0.3.22 — service-mode startup and UAC readiness
+
+- The protected Program Files service-mode app no longer requests administrator elevation on every launch. The SCM broker continues to enforce its original user SID, session, logon ID, authenticated link and per-scope consent checks. The standalone installation retains its existing elevation behavior.
+- On the receiving PC, run the service-mode installation and enable the UAC scope locally before testing. Launch the app normally from Start, not with Run as administrator. A running service alone is not evidence of UAC readiness; Advanced Input and diagnostics report the startup mode and agent/broker state.
+- A Default-desktop elevated-window probe cannot advertise the secure desktop as ready. UAC remains enabled in Windows; FlowLink does not change Windows settings or approve prompts automatically.
+- Physical two-PC UAC verification remains pending. Update both PCs; service-mode updates replace both executables.

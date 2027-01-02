@@ -62,7 +62,11 @@ func refreshAdvancedSettings(){
 		}
 		needsDefault:=flags.ElevatedWindows
 		needsWinlogon:=flags.UAC||flags.LockScreen
-		if !needsDefault&&!needsWinlogon {
+		if !serviceModeApp {
+			advancedStatusText("서비스가 있지만 일반 설치 앱입니다. 서비스 모드 앱으로 실행하세요.")
+		}else if startupElevationKnown && startupElevated && !brokerHealthy(){
+			advancedStatusText("관리자 실행 상태 · 완전 종료 후 시작 메뉴에서 일반 실행하세요.")
+		}else if !needsDefault&&!needsWinlogon {
 			advancedStatusText("서비스 실행 중 · 입력 권한이 모두 꺼져 있습니다.")
 		}else if !agents.Fresh {
 			advancedStatusText("서비스 실행 중 · 입력 에이전트 상태 확인 중…")
@@ -72,6 +76,8 @@ func refreshAdvancedSettings(){
 			advancedStatusText("UAC/잠금 화면 에이전트 시작 실패 · 진단 필요")
 		}else if !brokerHealthy(){
 			advancedStatusText("입력 에이전트 실행 중 · 브로커 연결 대기")
+		}else if !flags.UAC {
+			advancedStatusText("브로커 연결됨 · UAC 보안 화면 권한은 꺼져 있습니다.")
 		}else{
 			advancedStatusText("브로커 연결 및 입력 에이전트 준비됨")
 		}
@@ -79,7 +85,7 @@ func refreshAdvancedSettings(){
 		advancedStatusText("서비스 상태: "+s.String())
 	}
 	for _,h:=range []uintptr{advancedElevatedBox,advancedUACBox,advancedLockBox}{
-		proc(u,"EnableWindow").Call(h,boolWord(running))
+		proc(u,"EnableWindow").Call(h,boolWord(running && serviceModeApp))
 	}
 	send.Call(advancedElevatedBox,0xF1,boolWord(flags.ElevatedWindows),0)
 	send.Call(advancedUACBox,0xF1,boolWord(flags.UAC),0)

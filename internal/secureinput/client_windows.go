@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,6 +47,15 @@ func verifyRegisteredServer(h uintptr,expected string)error{
 		return errors.New("SCM identity mismatch: service PID, own-process type, account or protected path")
 	}
 	return nil
+}
+
+// IsServiceModeApp identifies the machine installation for startup/UI only.
+// It does not grant access to the broker or replace either endpoint's checks.
+func IsServiceModeApp(exe string) bool {
+	if !strings.EqualFold(filepath.Base(exe), "FlowLink.exe") {
+		return false
+	}
+	return protectedInstall(exe) && protectedInstall(filepath.Join(filepath.Dir(exe), "FlowLinkService.exe"))
 }
 
 func Open(peer [32]byte,epoch uint64)(*Client,error){

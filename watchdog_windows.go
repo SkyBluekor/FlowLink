@@ -77,6 +77,7 @@ func diagnosticWatchdog() {
 			agents:=secureinput.ReadAgentRuntimeStatus()
  label:=fmt.Sprintf("%s pid=%d fresh=%t default=%t winlogon=%t consent=%v",s.String(),s.ProcessID,agents.Fresh,agents.DefaultReady,agents.WinlogonReady,secureinput.ReadConsentFlags())
 			if e!=nil {label="query_failed "+label}
+			if agents.StartError!="" {label+=" agent_error="+agents.StartError}
 			if label!=lastServiceStatus {
 				diagnostic("service status="+label)
 				lastServiceStatus=label

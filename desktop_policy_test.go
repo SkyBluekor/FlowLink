@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"flowlink/internal/secureinput"
+)
 
 func TestOrdinaryDesktop(t *testing.T) {
 	for _,tc:=range []struct{name string; readable,want bool}{
@@ -25,5 +28,27 @@ func TestDesktopHandoffAllowed(t *testing.T) {
 		{true,false,true},{true,true,false},{false,false,false},{false,true,false},
 	}{
 		if desktopHandoffAllowed(tc.local,tc.peerPaused)!=tc.want {t.Fatal(tc)}
+	}
+}
+
+
+func TestSecureDesktopProbeAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		status uint16
+		surface uint32
+		want bool
+	}{
+		{secureinput.StatusAccepted, 1, false},
+		{secureinput.StatusAccepted, 2, true},
+		{secureinput.StatusAccepted, 3, true},
+		{secureinput.StatusAccepted, 0, false},
+		{secureinput.StatusAccepted, 4, false},
+		{secureinput.StatusDenied, 2, false},
+		{secureinput.StatusInactive, 2, false},
+		{secureinput.StatusUnavailable, 2, false},
+	} {
+		if got := secureDesktopProbeAccepted(secureinput.Response{Status:tc.status, Surface:tc.surface}); got != tc.want {
+			t.Fatalf("status=%d surface=%d: got %t, want %t", tc.status, tc.surface, got, tc.want)
+		}
 	}
 }

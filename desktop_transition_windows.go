@@ -46,7 +46,7 @@ func refreshInputDesktop(force bool) {
 	if !ready {
  probeState="broker_missing"
 		if c:=currentSecureClient();c!=nil{
-			if res,e:=c.Probe();e==nil&&res.Status==secureinput.StatusAccepted{privileged=true;probeState="accepted";rememberSecureCursor(res)}else if e!=nil{probeState="transport_error";dropSecureClient(c)}else{probeState=fmt.Sprintf("status_%d",res.Status)}
+			if res,e:=c.Probe();e==nil&&secureDesktopProbeAccepted(res){privileged=true;probeState=fmt.Sprintf("accepted_surface_%d",res.Surface);rememberSecureCursor(res)}else if e!=nil{probeState="transport_error";dropSecureClient(c)}else{probeState=fmt.Sprintf("status_%d_surface_%d",res.Status,res.Surface)}
 		}
 	}
 	desktopKind:="other"
